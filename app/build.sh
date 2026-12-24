@@ -1,0 +1,22 @@
+#!/bin/sh
+# Builds the program with the window: app/build.sh <output folder>
+# Needs a C compiler, Python 3, a JDK 8 (JDK=<folder>) and Unicorn 2.1 (UNICORN=<folder of the Python package>). CC=<compiler> for another one.
+# EMUJAR=<file> takes a finished emu.jar instead of building it (then no JDK is needed).
+set -eu
+here=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd); out=${1:?output folder}; mkdir -p "$out/build"; b=$(CDPATH= cd -- "$out/build" && pwd); PY=${PYTHON:-python3}; CC=${CC:-cc}
+UC="${UNICORN:-$($PY -c 'import unicorn,os;print(os.path.dirname(unicorn.__file__))')}"
+if [ -z "${EMUJAR:-}" ]; then
+  J="${JDK:-${JAVA_HOME:-}}"; [ -x "$J/bin/javac" ] || [ -x "$J/bin/javac.exe" ] || { echo "need a JDK 8: set JDK=<its folder>" >&2; exit 1; }
+  o="-source 1.3 -target 1.3 -nowarn -Xlint:-options -encoding UTF-8"; rm -rf "$b/cls"; mkdir -p "$b/cls/stubs" "$b/cls/emu"; cd "$here"
+  "$J/bin/javac" $o -d "$b/cls/stubs" $(find guest/stubs -name '*.java'); "$J/bin/javac" $o -classpath "$b/cls/stubs" -d "$b/cls/emu" guest/emu/*.java
+  (cd "$b/cls/emu" && "$J/bin/jar" cf0 "$b/emu.jar" .); EMUJAR="$b/emu.jar"
+fi
+cd "$here"; "$PY" tools/embed.py "$b/assets.h" page_html=app/page.html boot_sh=guest/boot.sh common_sh=guest/common.sh hmi_sh=guest/hmi.sh shell_sh=guest/shell.sh car_properties=car.properties emu_jar="$EMUJAR"
+f="-O2 -Wall -Wno-unused -I$b -Isrc -I$UC/include"
+case "$($CC -dumpmachine)" in
+ *darwin*|*apple*) # a double-clickable application; Unicorn is linked in
+  a="$out/MHI2 emulator.app/Contents"; mkdir -p "$a/MacOS"; $CC $f ${ARCH:-} src/app.c "$UC/lib/libunicorn.a" -o "$a/MacOS/mhi2-emulator"
+  sed "s/VERSION/${VERSION:-0}/" app/Info.plist > "$a/Info.plist"; codesign -s - -f "$out/MHI2 emulator.app" 2>/dev/null || true; echo "$out/MHI2 emulator.app";;
+ *mingw*) cp "$UC"/lib/unicorn.dll "$out/"; $CC $f src/app.c "$out/unicorn.dll" -o "$out/mhi2-emulator.exe" -static -lpthread -lws2_32 -lwinmm -lole32 -lshell32 -lcomdlg32 -luuid; echo "$out/mhi2-emulator.exe";;
+ *) l="$UC/lib/libunicorn.so.2"; if [ -f "$UC/lib/libunicorn.a" ]; then l="$UC/lib/libunicorn.a"; else cp "$l" "$out/"; fi; $CC $f src/app.c "$l" -o "$out/mhi2-emulator" '-Wl,-rpath,$ORIGIN' -lpthread -lm; echo "$out/mhi2-emulator";;
+esac

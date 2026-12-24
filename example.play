@@ -1,5 +1,13 @@
-# <seconds since the HMI started> <action>: tap x y | press x y | drag x y dx dy | release x y | key id [state]
-#   | file <path in the unit> <text, \n = new line, - = delete> | <Service>[/instance].<method> v1,v2,...
+# <seconds since the HMI started> <action>:
+#   tap x y | press x y | drag x y dx dy | release x y | lift x y (ends a press as a tap); positions on the 1280x640 screen
+#   key id [state]: the buttons at the screen (15 radio, 1 media, 3 phone, 4 navigation, 5 traffic, 6 car, 7 settings, 78 menu, 114 App-Connect, 116 home)
+#   key id@4: the steering wheel (53 phone, 46 next, 47 previous, 50 voice, 57 mute)
+#   radio <kHz> | phone connect|disconnect | call in <number> | call answer | call end
+#   file <path in the unit> <text, \n = new line, - = delete> | <Service>[/instance].<method> v1,v2,...
 # The main menu is up after about 55 seconds and takes taps after about 65.
-70 tap 213 170
-80 tap 497 410
+66 tap 213 170
+72 radio 97700
+78 call in 0123456789
+82 call answer
+86 call end
+90 key 116

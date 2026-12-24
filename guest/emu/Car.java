@@ -36,12 +36,22 @@ public final class Car implements BundleActivator, ServiceAdmin, Runnable {
         ctx = c;
         String f = System.getProperty("emu.car", "/dev/shmem/car.properties");
         try { InputStream in = new FileInputStream(f); values.load(in); in.close(); } catch (Exception e) { say("no " + f); }
+        dev = new Devices(this, values);
         trace = "true".equals(values.getProperty("trace"));
         Thread t = new Thread(this, "emu-car"); t.setDaemon(true); t.start();
         Hashtable p = new Hashtable();
         p.put("DEVICE_NAME", ServiceAdmin.class.getName()); p.put("DEVICE_INSTANCE", "0");
         c.registerService(ServiceAdmin.class.getName(), this, p);
         say("stand-in services ready");
+        for (java.util.Iterator i = values.keySet().iterator(); i.hasNext();) {   // later.<seconds>=<action>
+            final String k = (String) i.next(); if (!k.startsWith("later.")) continue;
+            Thread d = new Thread("emu-later") { public void run() { try { Thread.sleep(Integer.parseInt(k.substring(6)) * 1000L); act(values.getProperty(k)); } catch (Throwable e) { say("later: " + e); } } }; d.setDaemon(true); d.start();
+        }
+        final String live = System.getProperty("emu.live");   // the serial port the window's commands arrive on, one action per line
+        if (live != null) { Thread d = new Thread("emu-live") { public void run() { try {
+            java.io.BufferedReader in = new java.io.BufferedReader(new java.io.FileReader(live)); String l; say("commands from " + live);
+            while ((l = in.readLine()) != null) { l = l.trim(); if (l.length() > 0) try { act(l); } catch (Throwable e) { say("command: " + l + ": " + e); } }
+        } catch (Exception e) { say("commands: " + e); } } }; d.setDaemon(true); d.start(); }
         final String play = System.getProperty("emu.play");
         if (play != null) { Thread d = new Thread("emu-driver") { public void run() { drive(play); } }; d.setDaemon(true); d.start(); }
     }
@@ -50,7 +60,8 @@ public final class Car implements BundleActivator, ServiceAdmin, Runnable {
 
     /**
      * The driver's part, one action per line: "<seconds since start> <action>", where the action is one of
-     *   tap x y | press x y | release x y | drag x y dx dy | key id | key id state
+     *   tap x y | press x y | release x y | lift x y (ends a press as a tap) | drag x y dx dy | key id | key id state
+     *   value i<n>|b<n> ... (writes values of the HMI's model to its messages)
      *   file path text (\\n for a new line; "-" removes it) | Service[/instance].method values
      */
     private void drive(String f) {
@@ -70,11 +81,19 @@ public final class Car implements BundleActivator, ServiceAdmin, Runnable {
     private void act(String l) throws Exception {
         int b = l.indexOf(' '); String w = b < 0 ? l : l.substring(0, b), r = b < 0 ? "" : l.substring(b + 1).trim();
         String xy = r.replace(' ', ',');
+        if (dev.act(w, r)) return;
         if ("tap".equals(w)) { gesture(4, xy); Thread.sleep(120); gesture(1, xy + ",1"); gesture(3, xy); }
         else if ("press".equals(w)) gesture(4, xy);
         else if ("release".equals(w)) gesture(3, xy);
+        else if ("lift".equals(w)) { gesture(1, xy + ",1"); gesture(3, xy); }   // after "press" at the same place: a tap
         else if ("drag".equals(w)) gesture(5, xy);
         else if ("key".equals(w)) { if (r.indexOf(' ') > 0) key(xy); else { key(xy + ",1"); Thread.sleep(150); key(xy + ",0"); } }
+        else if ("value".equals(w)) {   // values of the HMI's own model, by number (i for a whole number, b for true/false)
+            Object m = Class.forName("de.vw.mib.hmi.internal.ServiceManagerCommon").getField("modelDatapool").get(null);
+            Class i = Class.forName("de.vw.mib.datapool.ModelDatapool"); String[] q = split(xy); String o = "";
+            for (int k = 0; k < q.length; k++) o += " " + q[k] + "=" + i.getMethod(q[k].charAt(0) == 'b' ? "getBoolean" : "getInteger", new Class[] { Integer.TYPE }).invoke(m, new Object[] { new Integer(q[k].substring(1)) });
+            say("values" + o);
+        }
         else if ("file".equals(w)) {
             int c = r.indexOf(' '); String p = c < 0 ? r : r.substring(0, c), t = c < 0 ? "" : r.substring(c + 1);
             if ("-".equals(t)) { new java.io.File(p).delete(); return; }
@@ -87,10 +106,17 @@ public final class Car implements BundleActivator, ServiceAdmin, Runnable {
         }
     }
 
-    private void gesture(int g, String xy) throws Exception { StringBuffer b = new StringBuffer(xy); for (int k = split(xy).length; k < 4; k++) b.append(",0"); act("DSIKeyPanel.updateGesture2 13," + g + ",0,false," + b + ",0,1"); }
-    private void key(String k) throws Exception { String[] p = split(k); act("DSIKeyPanel.updateKey2 " + values.getProperty("keyboard", "1") + "," + p[0] + "," + p[1] + ",0,1"); }
+    /** The panel counts coarser than the picture; the HMI multiplies by these two properties. Scripts give picture positions. */
+    private static String panel(String v, String prop) { String f = System.getProperty("de.vw.mib.asl.keypanel.touch." + prop); return f == null ? v : String.valueOf(Math.round(Float.parseFloat(v) / Float.parseFloat(f))); }
+    private void gesture(int g, String xy) throws Exception { String[] q = split(xy); q[0] = panel(q[0], "scaleX"); q[1] = panel(q[1], "scaleY"); xy = q[0]; for (int k = 1; k < q.length; k++) xy = xy + "," + q[k]; StringBuffer b = new StringBuffer(xy); for (int k = split(xy).length; k < 4; k++) b.append(",0"); act("DSIKeyPanel.updateGesture2 13," + g + ",0,false," + b + ",0,1"); }
+    private void key(String k) throws Exception {   // 13 = the buttons at the screen, 4 = the steering wheel ("key 53@4")
+        String[] p = split(k); int a = p[0].indexOf('@'); String b = values.getProperty("keyboard", "13"); if (a > 0) { b = p[0].substring(a + 1); p[0] = p[0].substring(0, a); }
+        act("DSIKeyPanel.updateKey2 " + b + "," + p[0] + "," + p[1] + ",0,1");
+    }
 
     private final HashMap live = new HashMap();
+    private Devices dev;
+    Service live(String n) { synchronized (started) { return (Service) live.get(n); } }
 
     static void say(String s) { System.out.println("[car] " + s); }
 
@@ -161,6 +187,7 @@ public final class Car implements BundleActivator, ServiceAdmin, Runnable {
         private void request(final String n, final Object[] a) {
             if (trace) say("-> " + simple(ifc.getName()) + "." + n + args(a));
             if (ifc.getName().endsWith(".DSIPersistence") && persist(n, a)) return;
+            if (dev.request(this, simple(ifc.getName()), n, a)) return;
             if ("startDomain".equals(n) && a.length == 2) { domain(((Integer) a[0]).intValue(), a[1]); return; }
             String v = values.getProperty(simple(ifc.getName()) + "." + n + "()"); // e.g. switchContext()=activeContext($0,$1,1)
             if (v != null) { int b = v.indexOf('('); if (b > 0) say2(v.substring(0, b), v.substring(b + 1, v.lastIndexOf(')')), a); return; }
@@ -193,9 +220,17 @@ public final class Car implements BundleActivator, ServiceAdmin, Runnable {
             final String key = a[0] + "/" + a[1]; String base = n.endsWith("Timeout") ? n.substring(0, n.length() - 7) : n;
             final Method r = method(base); if (r == null) return false;
             final Object[] out;
-            if (n.startsWith("write")) { synchronized (store) { store.put(key, a[2]); } out = new Object[] { a[0], a[1], new Integer(0) }; }
+            if (n.startsWith("write")) { synchronized (store) { store.put(key, a[2]); }
+                if (a[2] instanceof byte[] && "true".equals(values.getProperty("memory"))) {   // emu.sh keeps these lines for the next run
+                    byte[] b = (byte[]) a[2]; StringBuffer h = new StringBuffer();
+                    for (int k = 0; k < b.length; k++) h.append(Character.forDigit(b[k] >> 4 & 15, 16)).append(Character.forDigit(b[k] & 15, 16));
+                    say("memory " + key + "=" + h);
+                }
+                out = new Object[] { a[0], a[1], new Integer(0) }; }
             else {
                 Object v; synchronized (store) { v = store.get(key); }
+                String hex = v == null ? values.getProperty("persistence." + key) : null; // what a car's memory would hold, e.g. its coding
+                if (hex != null) { byte[] b = new byte[hex.length() / 2]; for (int k = 0; k < b.length; k++) b[k] = (byte) Integer.parseInt(hex.substring(2 * k, 2 * k + 2), 16); v = b; }
                 Class t = r.getParameterTypes()[2];
                 boolean ok = v != null && (t == Integer.TYPE ? v instanceof Integer : t.isInstance(v));
                 String miss = values.getProperty("persistence.missing", "1");
@@ -211,7 +246,14 @@ public final class Car implements BundleActivator, ServiceAdmin, Runnable {
             Class[] t = r.getParameterTypes(); String[] p = split(text); final Object[] o = new Object[t.length];
             for (int k = 0; k < t.length; k++)
                 o[k] = k < p.length && p[k].startsWith("$") ? a[Integer.parseInt(p[k].substring(1))] : k < p.length ? make(ifc, t[k], p[k]) : k == t.length - 1 && t[k] == Integer.TYPE ? new Integer(1) : deflt(t[k], null);
+            if (n.equals("activeContext")) say("context " + o[0]);   // 71 = the phone's picture lies under the HMI's
             post(new Runnable() { public void run() { all(r, o); } });
+        }
+
+        /** Tells everyone an attribute's present value. */
+        void now(String n) {
+            final Method u = method(n); if (u == null) return;
+            post(new Runnable() { public void run() { Object[] w; synchronized (subs) { List s = (List) subs.get(u); w = s == null ? new Object[0] : s.toArray(); } for (int k = 0; k < w.length; k++) tell(w[k], u, null); } });
         }
 
         private Method method(String n) {
@@ -246,6 +288,7 @@ public final class Car implements BundleActivator, ServiceAdmin, Runnable {
                 String v = values.getProperty(simple(ifc.getName()) + "." + u.getName());
                 if (v == null) v = values.getProperty(simple(ifc.getName()) + ".*");
                 if ("off".equals(v)) return;
+                String mine = values.getProperty(simple(ifc.getName()) + "." + u.getName()) == null ? dev.first(simple(ifc.getName()), inst, u.getName()) : null; if ("off".equals(mine)) return; if (mine != null) v = mine;
                 String[] p = v == null ? new String[0] : split(v);
                 o = new Object[t.length];
                 for (int k = 0; k < t.length; k++) o[k] = k < p.length ? make(ifc, t[k], p[k]) : k == t.length - 1 && t[k] == Integer.TYPE ? new Integer(1) : deflt(t[k], null);

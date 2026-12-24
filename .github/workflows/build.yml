@@ -1,0 +1,66 @@
+# Ready-made programs for macOS, Windows and Linux. Nothing of Volkswagen's is needed or included:
+# the test runs a small program of our own on the emulated board and checks the window's web server.
+name: build
+on: { push: { branches: [main], tags: ["v*"] }, pull_request: {}, workflow_dispatch: {} }
+permissions: { contents: read }
+jobs:
+  jar:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "8" }
+      - run: |
+          o="-source 1.3 -target 1.3 -nowarn -encoding UTF-8"; mkdir -p t/stubs t/emu
+          javac $o -d t/stubs $(find guest/stubs -name '*.java'); javac $o -classpath t/stubs -d t/emu guest/emu/*.java
+          (cd t/emu && jar cf0 ../../emu.jar .)
+      - uses: actions/upload-artifact@v4
+        with: { name: emu-jar, path: emu.jar }
+  build:
+    needs: jar
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-14, name: mac-apple-silicon }
+          - { os: macos-15-intel, name: mac-intel }
+          - { os: windows-2022, name: windows }
+          - { os: ubuntu-22.04, name: linux }
+    runs-on: ${{ matrix.os }}
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - uses: actions/download-artifact@v4
+        with: { name: emu-jar }
+      - run: python -m pip install unicorn==2.1.4
+      - name: build
+        run: |
+          [ "$RUNNER_OS" = Windows ] && export CC=gcc
+          PYTHON=python EMUJAR=emu.jar VERSION=${GITHUB_REF_NAME#v} sh app/build.sh out
+      - name: test
+        run: sh app/test.sh out
+      - name: pack
+        run: |
+          n=mhi2-emulator-${{ matrix.name }}; rm -rf out/build; cp LICENSE app/READ-ME-FIRST.txt out/
+          case "$RUNNER_OS" in
+            macOS) mv out "$n"; ditto -c -k --keepParent "$n" "$n.zip";;
+            Windows) mv out "$n"; 7z a "$n.zip" "$n" > /dev/null;;
+            *) mv out "$n"; tar czf "$n.tar.gz" "$n";;
+          esac
+      - uses: actions/upload-artifact@v4
+        with: { name: "${{ matrix.name }}", path: "mhi2-emulator-*.*" }
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-22.04
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: all }
+      - run: |
+          mkdir r; find all -name 'mhi2-emulator-*' -type f -exec mv {} r/ \;; cd r; sha256sum * > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" * --title "MHI2 emulator $GITHUB_REF_NAME" --notes-file ../app/RELEASE.md
+        env: { GH_TOKEN: "${{ github.token }}" }

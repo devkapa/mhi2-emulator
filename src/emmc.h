@@ -1,6 +1,4 @@
 // ---- eMMC behind a standard SD host controller. The disk is a partition table plus the unit's app image, mapped copy-on-write: writes stay in memory.
-#include <sys/mman.h>
-#include <sys/stat.h>
 #define SDB 0x78000600u
 #define SDIRQ 63
 #define PSTART 2048u
@@ -13,9 +11,9 @@ static void part(int i,int type,uint32_t start,uint32_t n){ uint8_t*p=mbr+446+16
 static uint8_t*blob; static uint32_t blobn,blob0; // extra raw partition (type 200): a script and files for the guest
 static uint8_t*tape; static uint32_t tape0; static const char*tapef; // extra raw partition (type 201, 256 MB): the guest's output, saved to a file at the end
 #define TAPEN 0x80000u
-static void tape_save(void){ if(!tape)return; size_t n=(size_t)TAPEN*512; while(n&&!tape[n-1])n--; FILE*f=fopen(tapef,"wb"); if(!f){perror(tapef);return;} fwrite(tape,1,n+8<(size_t)TAPEN*512?n+8:n,f); fclose(f); fprintf(stderr,"[tape %zu bytes]\n",n); }
-static int emmc_open(const char*f){ int fd=open(f,O_RDONLY); struct stat s; if(fd<0||fstat(fd,&s))return -1; dsk=mmap(0,s.st_size,PROT_READ|PROT_WRITE,MAP_PRIVATE,fd,0); if(dsk==MAP_FAILED)return -1;
-  dsecs=s.st_size/512; part(0,177,PSTART,(uint32_t)dsecs); uint32_t t=PSTART+(uint32_t)dsecs+8192; if(blob){blob0=PSTART+(uint32_t)dsecs+2048;part(1,200,blob0,blobn);t=blob0+blobn+8192;} if(tape){tape0=t-6144;part(2,201,tape0,TAPEN);t=tape0+TAPEN+8192;} memcpy(extcsd+212,&t,4); extcsd[192]=5;extcsd[194]=2;extcsd[196]=3;extcsd[504]=1;extcsd[221]=1;extcsd[224]=1;extcsd[226]=1; return 0; }
+static void tape_save(void){ if(!tape||!tapef)return; size_t n=(size_t)TAPEN*512; while(n&&!tape[n-1])n--; FILE*f=fopen(tapef,"wb"); if(!f){perror(tapef);return;} fwrite(tape,1,n+8<(size_t)TAPEN*512?n+8:n,f); fclose(f); fprintf(stderr,"[tape %zu bytes]\n",n); }
+static int emmc_open(const char*f){ uint64_t size; dsk=mapcow(f,&size); if(!dsk)return -1;
+  dsecs=size/512; part(0,177,PSTART,(uint32_t)dsecs); uint32_t t=PSTART+(uint32_t)dsecs+8192; if(blob){blob0=PSTART+(uint32_t)dsecs+2048;part(1,200,blob0,blobn);t=blob0+blobn+8192;} if(tape){tape0=t-6144;part(2,201,tape0,TAPEN);t=tape0+TAPEN+8192;} memcpy(extcsd+212,&t,4); extcsd[192]=5;extcsd[194]=2;extcsd[196]=3;extcsd[504]=1;extcsd[221]=1;extcsd[224]=1;extcsd[226]=1; return 0; }
 static uint8_t*sec(uint32_t l){ if(l==0)return mbr; if(l>=PSTART&&l-PSTART<dsecs)return dsk+(uint64_t)(l-PSTART)*512; if(blob&&l>=blob0&&l-blob0<blobn)return blob+(uint64_t)(l-blob0)*512; if(tape&&l>=tape0&&l-tape0<TAPEN)return tape+(uint64_t)(l-tape0)*512; memset(zsec,0,512); return zsec; }
 static void sdline(void){ uint32_t s=sdst; if(s>>16)s|=0x8000; line(SDIRQ,(s&R32(0x38))!=0); }
 static void sdint(uint32_t b){ sdst|=b&R32(0x34); sdline(); }

@@ -17,6 +17,8 @@ final class Tape {
     private static final HashMap known = new HashMap();
     private static RandomAccessFile out; private static boolean off;
     private static byte[] buf = new byte[65536]; private static int n; private static long total;
+    /** Drawn while it runs: every picture is pushed to the partition and its end told on the console. */
+    private static final boolean LIVE = System.getProperty("emu.live") != null;
     private static final long MAX = 0x10000000L - 0x100000L;
 
     static synchronized void call(String f, Object[] a, int ctx) {
@@ -40,7 +42,7 @@ final class Tape {
                 case 'B': bytes((Buffer) o); break;
                 }
             }
-            if ("emuSwap".equals(f)) flush();
+            if ("emuSwap".equals(f)) { flush(); if (LIVE) { out.getFD().sync(); System.out.println("[tape " + total + "]"); } }
         } catch (Throwable e) { off = true; Car.say("tape stopped after " + total + ": " + e); }
     }
 

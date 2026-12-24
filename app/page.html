@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>MHI2 emulator</title>
+<style>
+:root{--bg:#e9ebee;--panel:#fff;--line:#cfd4da;--ink:#1b2229;--dim:#5c6873;--glass:#0b0d10;--key:#c4ccd4;--act:#0a63b8;--bad:#a8321f;--ok:#1f7a45;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#14181c;--panel:#1d2328;--line:#343d45;--ink:#e4e9ed;--dim:#98a5b0;--act:#58a6ec;--bad:#ef8a75;--ok:#63c68d;color-scheme:dark}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+header{display:flex;gap:12px;align-items:center;padding:12px 20px;flex-wrap:wrap}h1{font-size:16px;font-weight:650;margin:0}
+#pill{color:var(--dim)}#pill.running{color:var(--ok)}#pill.stopped{color:var(--bad)}.gap{flex:1}
+button,input,select{font:inherit;color:inherit}button{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px 12px;cursor:pointer}
+button:hover{border-color:var(--dim)}button:focus-visible,input:focus-visible,summary:focus-visible,canvas:focus-visible{outline:2px solid var(--act);outline-offset:2px}
+button.main{background:var(--act);border-color:var(--act);color:#fff}@media(prefers-color-scheme:dark){button.main{color:#08131d}}button:disabled{opacity:.45;cursor:default}
+input[type=text],input[type=number]{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px 9px;min-width:0}
+main{max-width:1520px;margin:0 auto;padding:0 20px 28px;display:grid;gap:16px}
+#unit{background:var(--glass);border-radius:14px;padding:14px;display:grid;grid-template-columns:92px minmax(0,1fr) 92px;gap:12px;box-shadow:0 1px 0 var(--line)}
+.keys{display:flex;flex-direction:column;justify-content:space-between;gap:6px}.keys button{background:none;border:0;color:var(--key);flex:1;font-size:13px;padding:4px;border-radius:8px}.keys button:hover{background:#1a2026}.keys button:active{background:#2a333b}
+#glass{position:relative;aspect-ratio:1280/640;background:#000;overflow:hidden}#glass canvas,#under,#veil{position:absolute;inset:0;width:100%;height:100%}#glass canvas{touch-action:none;display:block}
+#under{display:none;align-items:center;justify-content:center;background:#26323d;color:#c9d6e2;font-size:18px;text-align:center;padding:20px}#under.on{display:flex}
+#veil{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;color:#b8c3cd;text-align:center;padding:24px;background:#000}#veil[hidden]{display:none}#veil p{margin:0;max-width:60ch}progress{width:min(320px,60%);height:6px}
+#panels{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:16px}section,details{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px}h2,summary{font-size:14px;font-weight:650;margin:0 0 10px}summary{cursor:pointer;margin:0}details[open] summary{margin-bottom:10px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}.row>input[type=text]{flex:1}label.f{display:grid;gap:4px;margin-top:10px}.dim{color:var(--dim)}p{margin:6px 0}
+#fm{font-size:22px;font-variant-numeric:tabular-nums}input[type=range]{width:100%;accent-color:var(--act)}
+#log{height:240px;overflow:auto;margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.5 ui-monospace,Menlo,Consolas,monospace;background:var(--bg);border-radius:6px;padding:8px}
+@media(max-width:760px){#unit{grid-template-columns:1fr;padding:8px}.keys{flex-direction:row;flex-wrap:wrap}.keys button{min-height:40px}}
+</style>
+<header><h1>MHI2 emulator</h1><span id="pill" role="status">connecting</span><span class="gap"></span><button id="shot">Save picture</button><button id="again">Restart unit</button><button id="stop">Stop unit</button><button id="quit">Quit</button></header>
+<main>
+<section id="setup" hidden><h2>Start the unit</h2>
+<p class="dim">The program contains no Volkswagen software. Point it at a folder with an unpacked MHI2 update you own: the folder that holds <code>app</code>, <code>efs-sys</code>, <code>mifs-stage1</code> and <code>mifs-stage2</code>. It is only read.</p>
+<label class="f">Update folder<span class="row" style="margin:0"><input type="text" id="firmware" spellcheck="false"><button data-pick="folder" data-to="firmware">Choose…</button></span></label>
+<div class="row"><label><input type="checkbox" id="notice"> Show the “for your own safety” message at the start</label></div>
+<div class="row"><label><input type="checkbox" id="shell"> Command line of the unit only, without its screen</label></div>
+<details style="border:0;padding:8px 0 0"><summary>Try your own changes</summary>
+<label class="f">Jar loaded before the unit's own classes<span class="row" style="margin:0"><input type="text" id="jar" spellcheck="false"><button data-pick="file" data-to="jar">Choose…</button></span></label>
+<label class="f">Shell script run in the unit before its screen starts<span class="row" style="margin:0"><input type="text" id="before" spellcheck="false"><button data-pick="file" data-to="before">Choose…</button></span></label>
+<div class="row"><button id="forget">Forget the unit's saved settings</button><span id="forgot" class="dim"></span></div></details>
+<div class="row"><button class="main" id="start">Start</button><span id="why" style="color:var(--bad)"></span></div></section>
+<div id="unit"><div class="keys" id="kl"></div>
+<div id="glass"><div id="under">The phone's CarPlay picture goes here</div><canvas id="gl" width="1280" height="640" tabindex="0" aria-label="Screen of the unit"></canvas><div id="veil"><p id="vt"></p><progress id="vp" max="70" hidden></progress></div></div>
+<div class="keys" id="kr"></div></div>
+<div id="panels">
+<section><h2>Car</h2><div class="row"><button data-do="DSIPowerManagement.updateClampSignal ClampSignal(true,true,true,false),1">Ignition on</button><button data-do="DSIPowerManagement.updateClampSignal ClampSignal(true,false,false,false),1">Ignition off</button></div><div class="row"><button data-do="DSIKeyPanel.updateEncoder2 13,16,-1,0,1" aria-label="Turn the knob left">Knob ↺</button><button data-do="key 16">Knob press</button><button data-do="DSIKeyPanel.updateEncoder2 13,16,1,0,1" aria-label="Turn the knob right">Knob ↻</button></div><div class="row"><button data-do="DSIKeyPanel.updateEncoder2 13,17,-1,0,1">Volume −</button><button data-do="DSIKeyPanel.updateEncoder2 13,17,1,0,1">Volume +</button></div><p class="dim">Drag on the screen with the mouse to scroll, as with a finger.</p></section>
+<section><h2>Steering wheel</h2><div class="row" id="kw"></div></section>
+<section><h2>Radio</h2><div id="fm">88.3 MHz</div><input type="range" id="dial" min="87500" max="108000" step="100" value="88300" aria-label="FM frequency"><div class="row" id="st"></div></section>
+<section><h2>Phone</h2><div class="row"><button data-do="phone connect">Connect</button><button data-do="phone disconnect">Disconnect</button></div><div class="row"><input type="text" id="num" value="0123456789" aria-label="Caller's number" size="12"><button id="ring">Call the car</button></div><div class="row"><button data-do="call answer">Answer</button><button data-do="call end">Hang up</button></div></section>
+</div>
+<details id="con"><summary>Messages and commands</summary><pre id="log" tabindex="0"></pre><div class="row"><input type="text" id="cmd" placeholder="tap 640 320" aria-label="Command" spellcheck="false"><button id="send">Send</button></div></details>
+</main>
+<script>
+"use strict";
+const KEY="@KEY@",$=i=>document.getElementById(i),sleep=t=>new Promise(r=>setTimeout(r,t));
+const api=(p,b)=>fetch("/api/"+p,{method:b===undefined?"GET":"POST",body:b,headers:{"X-Key":KEY}}).then(r=>{if(!r.ok)throw Error(r.status);return r});
+let S={},up=false,lastdo=Promise.resolve();
+const send=l=>lastdo=lastdo.then(()=>api("do",l)).catch(()=>{});
+
+// ---- the unit's drawing, played on WebGL as it comes in
+const cv=$("gl");let R;
+class Replay{
+  constructor(){this.g=cv.getContext("webgl",{alpha:true,depth:true,stencil:true,antialias:false,preserveDrawingBuffer:true,premultipliedAlpha:true});const g=this.g;
+    if(!g)return;g.getExtension("OES_element_index_uint");g.getExtension("WEBGL_compressed_texture_s3tc");
+    this.fn={};this.o={p:{},s:{},b:{},t:{},f:{},r:{}};this.names={};this.loc={};this.cur=0;this.abuf=0;this.ebuf=0;this.cli={};this.buf=new Uint8Array(0);this.at=0;this.frames=0;this.first=true;this.odd={};this.dec=new TextDecoder("latin1")}
+  feed(a){const n=new Uint8Array(this.buf.length-this.at+a.length);n.set(this.buf.subarray(this.at));n.set(a,this.buf.length-this.at);this.buf=n;this.at=0}
+  // plays whole pictures until the time is up; true = more is waiting
+  play(ms){const t=performance.now();let done=this.at;const d=new DataView(this.buf.buffer),b=this.buf,e=b.length;let p=this.at;
+    if(this.first){if(e<4)return false;p+=4;this.first=false;this.at=p}
+    for(;;){if(p+2>e)break;const id=d.getUint16(p,true);p+=2;
+      if(id===0xffff){if(p+6>e){p=this.at;break}const k=d.getUint16(p,true);let l=d.getUint32(p+2,true);p+=6;const n=this.dec.decode(b.subarray(p,p+l));p+=l;l=d.getUint32(p,true);p+=4;const s=this.dec.decode(b.subarray(p,p+l));p+=l;this.fn[k]={n,s,f:OPS[n]};this.at=p;continue}
+      const q=this.fn[id];if(!q){console.error("damaged drawing data at",p);this.at=e;return false}
+      p+=4;const a=[];
+      for(const c of q.s){if(c==="i"||c==="z"){a.push(d.getInt32(p,true));p+=4}else if(c==="f"){a.push(d.getFloat32(p,true));p+=4}else if(c==="d"){a.push(d.getFloat64(p,true));p+=8}else if(c==="l"){a.push(d.getInt32(p,true));p+=8}
+        else if(c==="s"){const l=d.getUint32(p,true);p+=4;a.push(this.dec.decode(b.subarray(p,p+l)));p+=l}
+        else if(c==="B"){const l=d.getUint32(p,true);p+=4;a.push(b.subarray(p,p+l));p+=l}
+        else if(c==="I"||c==="F"){const l=d.getUint32(p,true)*4;p+=4;const x=b.slice(p,p+l).buffer;a.push(c==="I"?new Int32Array(x):new Float32Array(x));p+=l}else a.push(null)}
+      this.at=p;
+      if(q.n==="emuSwap"){this.frames++;if(performance.now()-t>ms)return this.at<e;continue}
+      if(q.f)q.f(this,this.g,a);else if(!this.odd[q.n]){this.odd[q.n]=1;console.info("not drawn:",q.n)}}
+    return false}
+  u(l){return l<0?null:(this.loc[this.cur]||{})[l]||null}
+}
+const F4=(g,a)=>a,OPS={
+  emuSurface(r,g,a){if(!r.sized&&a[1]>0&&a[1]<=4096&&a[2]>0&&a[2]<=4096){r.sized=1;if(cv.width!==a[1]||cv.height!==a[2]){cv.width=a[1];cv.height=a[2];g.viewport(0,0,a[1],a[2])}$("glass").style.aspectRatio=a[1]+"/"+a[2]}},
+  emuAttrib(r,g,a){g.bindAttribLocation(r.o.p[a[0]],a[2],a[1])},
+  emuUniform(r,g,a){(r.names[a[0]]=r.names[a[0]]||{})[a[2]]=a[1]},
+  glCreateProgram(r,g,a){r.o.p[a[0]]=g.createProgram()},glCreateShader(r,g,a){r.o.s[a[1]]=g.createShader(a[0])},
+  glShaderSource(r,g,a){g.shaderSource(r.o.s[a[0]],a[1])},glCompileShader(r,g,a){const s=r.o.s[a[0]];g.compileShader(s);if(!g.getShaderParameter(s,g.COMPILE_STATUS))console.error("shader",a[0],g.getShaderInfoLog(s))},
+  glAttachShader(r,g,a){g.attachShader(r.o.p[a[0]],r.o.s[a[1]])},glBindAttribLocation(){},glValidateProgram(){},glDeleteProgram(){},glDeleteShader(){},glHint(){},
+  glLinkProgram(r,g,a){const p=r.o.p[a[0]];g.linkProgram(p);if(!g.getProgramParameter(p,g.LINK_STATUS))console.error("program",a[0],g.getProgramInfoLog(p));const l=r.loc[a[0]]={};for(const[k,n]of Object.entries(r.names[a[0]]||{}))l[k]=g.getUniformLocation(p,n)},
+  glUseProgram(r,g,a){r.cur=a[0];g.useProgram(r.o.p[a[0]]||null)},
+  glBindBuffer(r,g,a){if(a[0]===34962)r.abuf=a[1];else r.ebuf=a[1];g.bindBuffer(a[0],a[1]?r.o.b[a[1]]||(r.o.b[a[1]]=g.createBuffer()):null)},
+  glBindTexture(r,g,a){g.bindTexture(a[0],a[1]?r.o.t[a[1]]||(r.o.t[a[1]]=g.createTexture()):null)},
+  glBindFramebufferEXT(r,g,a){g.bindFramebuffer(36160,a[1]?r.o.f[a[1]]||(r.o.f[a[1]]=g.createFramebuffer()):null)},
+  glBindRenderbufferEXT(r,g,a){g.bindRenderbuffer(36161,a[1]?r.o.r[a[1]]||(r.o.r[a[1]]=g.createRenderbuffer()):null)},
+  glDeleteBuffers(r,g,a){del(a[1],r.o.b,x=>g.deleteBuffer(x))},glDeleteTextures(r,g,a){del(a[1],r.o.t,x=>g.deleteTexture(x))},glDeleteFramebuffersEXT(r,g,a){del(a[1],r.o.f,x=>g.deleteFramebuffer(x))},glDeleteRenderbuffersEXT(r,g,a){del(a[1],r.o.r,x=>g.deleteRenderbuffer(x))},
+  glRenderbufferStorageEXT(r,g,a){g.renderbufferStorage(a[0],a[1],a[2],a[3])},glFramebufferRenderbufferEXT(r,g,a){g.framebufferRenderbuffer(a[0],a[1],a[2],r.o.r[a[3]]||null)},glFramebufferTexture2DEXT(r,g,a){g.framebufferTexture2D(a[0],a[1],a[2],r.o.t[a[3]]||null,a[4])},
+  glGenerateMipmapEXT(r,g,a){g.generateMipmap(a[0])},
+  glBufferData(r,g,a){if(a[2]instanceof Uint8Array&&a[2].length>=a[1])g.bufferData(a[0],a[2].subarray(0,a[1]),a[3]);else{g.bufferData(a[0],a[1],a[3]);if(a[2]instanceof Uint8Array)g.bufferSubData(a[0],0,a[2])}},
+  glBufferSubData(r,g,a){if(a[3])g.bufferSubData(a[0],a[1],a[3].subarray(0,a[2]))},
+  glTexImage2D(r,g,a){const[f,d]=pix(a[6],a[7],a[8]);g.texImage2D(a[0],a[1],a[6]===32993?6408:a[2]===32993?6408:a[2],a[3],a[4],a[5],f,a[7],d)},
+  glTexSubImage2D(r,g,a){const[f,d]=pix(a[6],a[7],a[8]);if(d)g.texSubImage2D(a[0],a[1],a[2],a[3],a[4],a[5],f,a[7],d)},
+  glCompressedTexImage2D(r,g,a){if(a[7])g.compressedTexImage2D(a[0],a[1],a[2],a[3],a[4],a[5],a[7])},glCompressedTexSubImage2D(r,g,a){if(a[8])g.compressedTexSubImage2D(a[0],a[1],a[2],a[3],a[4],a[5],a[6],a[8])},
+  glColorMask(r,g,a){g.colorMask(!!a[0],!!a[1],!!a[2],!!a[3])},glDepthMask(r,g,a){g.depthMask(!!a[0])},
+  glEnable(r,g,a){if(CAP.has(a[0]))g.enable(a[0])},glDisable(r,g,a){if(CAP.has(a[0]))g.disable(a[0])},
+  glVertexAttribPointer(r,g,a){if(a[5]instanceof Uint8Array){const b=r.cli[a[0]]||(r.cli[a[0]]=g.createBuffer());g.bindBuffer(34962,b);g.bufferData(34962,a[5],35048);g.vertexAttribPointer(a[0],a[1],a[2],!!a[3],a[4],0);g.bindBuffer(34962,r.abuf?r.o.b[r.abuf]:null)}else g.vertexAttribPointer(a[0],a[1],a[2],!!a[3],a[4],a[5]||0)},
+  glDrawElements(r,g,a){if(a[3]instanceof Uint8Array){const b=r.cli.e||(r.cli.e=g.createBuffer());g.bindBuffer(34963,b);g.bufferData(34963,a[3],35048);g.drawElements(a[0],a[1],a[2],0);g.bindBuffer(34963,r.ebuf?r.o.b[r.ebuf]:null)}else g.drawElements(a[0],a[1],a[2],a[3]||0)},
+};
+const CAP=new Set([3042,2884,2929,3024,32823,32926,32928,3089,2960]);
+for(const n of["activeTexture","blendColor","blendEquation","blendEquationSeparate","blendFunc","blendFuncSeparate","clear","clearColor","clearDepth","clearStencil","cullFace","depthFunc","depthRange","disableVertexAttribArray","enableVertexAttribArray","drawArrays","frontFace","lineWidth","scissor","stencilFunc","stencilMask","stencilOp","texParameterf","texParameteri","vertexAttrib1f","vertexAttrib2f","vertexAttrib3f","vertexAttrib4f","viewport"])OPS["gl"+n[0].toUpperCase()+n.slice(1)]=(r,g,a)=>g[n](...a);
+OPS.glPixelStorei=(r,g,a)=>{if(a[0]===3317||a[0]===3333)g.pixelStorei(a[0],a[1])};
+for(const n of["1f","2f","3f","4f","1i","2i","3i","4i"])OPS["glUniform"+n]=(r,g,a)=>g["uniform"+n](r.u(a[0]),...a.slice(1));
+for(const[n,k]of[["1fv",1],["2fv",2],["3fv",3],["4fv",4],["1iv",1]])OPS["glUniform"+n]=(r,g,a)=>g["uniform"+n](r.u(a[0]),a[2].subarray(0,a[1]*k));
+for(const k of[2,3,4])OPS[`glUniformMatrix${k}fv`]=(r,g,a)=>g[`uniformMatrix${k}fv`](r.u(a[0]),false,a[3].subarray(0,a[1]*k*k));
+function del(l,o,f){if(l)for(const i of l)if(o[i]){f(o[i]);delete o[i]}}
+function pix(f,t,d){if(!(d instanceof Uint8Array))return[f===32993?6408:f,null];if(f===32993){d=d.slice();for(let i=0;i+3<d.length;i+=4){const x=d[i];d[i]=d[i+2];d[i+2]=x}f=6408}
+  if(t===33635||t===32819||t===32820){const c=d.slice();return[f,new Uint16Array(c.buffer,0,c.length>>1)]}return[f,d]}
+
+async function drawing(){let from=0,pid=0,busy=false;
+  const step=()=>{busy=R.play(12);if(R.frames&&!$("veil").hidden)view();if(busy)requestAnimationFrame(step)};
+  for(;;){try{if(S.state!=="running"||S.mode==="shell"){await sleep(300);continue}
+    if(pid!==S.pid){pid=S.pid;from=0;const n=cv.cloneNode();if(R){location.reload();return}R=new Replay();if(!R.g){note("This browser cannot draw the unit's screen: WebGL is off.");return}}
+    const a=new Uint8Array(await(await api("tape?from="+from)).arrayBuffer());if(a.length){from+=a.length;R.feed(a);if(!busy){busy=true;requestAnimationFrame(step)}}}catch(e){await sleep(500)}}}
+
+// ---- state and messages
+let vnote="";function note(t){vnote=t;view()}
+function view(){const st=S.state||"idle",run=st==="running",shell=S.mode==="shell",pic=run&&R&&R.frames>0;
+  $("pill").className=st;$("pill").textContent=!up?"program closed":st==="running"?(pic||shell?"running":"starting")+" · "+Math.floor(S.seconds/60)+":"+String(S.seconds%60).padStart(2,"0"):st==="idle"?"not started":st;
+  $("setup").hidden=!(st==="idle"||st==="stopped");$("why").textContent=st==="stopped"?S.note:"";
+  $("unit").hidden=shell&&run;$("unit").style.display=shell&&run?"none":"";$("panels").style.display=run&&!shell?"":"none";
+  $("again").disabled=$("stop").disabled=!(run||st==="preparing");$("shot").disabled=!pic;
+  $("veil").hidden=!!pic;$("vp").hidden=!(run&&!pic);$("vp").value=S.seconds||0;
+  $("vt").textContent=vnote||(!up?"The program was closed. Start it again to go on.":st==="idle"?"The unit is off.":st==="stopped"?"The unit is off.":st==="preparing"?S.note+"…":"The unit is starting. Its first picture takes about a minute.")}
+let filled=false;
+async function watch(){for(;;){try{S=await(await api("state")).json();up=true;if(!filled){filled=true;for(const k of["firmware","jar","before"])$(k).value=S[k];$("notice").checked=S.notice==="1";$("shell").checked=S.mode==="shell";if(S.mode==="shell")$("con").open=true}}catch(e){up=false;if(e.message==="403"){location.reload();return}}view();await sleep(up?1000:700)}}
+async function messages(){let from=0;const el=$("log");for(;;){await sleep($("con").open||!("ctx"in S)?500:900);try{const t=await(await api("log?from="+from)).text(),i=t.indexOf("\n"),end=+t.slice(0,i);if(end<from){from=0;el.textContent="";continue}from=end;const x=t.slice(i+1);if(!x)continue;
+  for(const m of x.matchAll(/\[car\] context (\d+)/g))$("under").classList.toggle("on",m[1]==="71");
+  const low=el.scrollHeight-el.scrollTop-el.clientHeight<30;el.append(x);while(el.childNodes.length>400)el.firstChild.remove();if(low)el.scrollTop=el.scrollHeight}catch(e){}}}
+
+// ---- the user's hands
+const pos=e=>{const r=cv.getBoundingClientRect();return[Math.max(0,Math.min(cv.width-1,Math.round((e.clientX-r.left)*cv.width/r.width))),Math.max(0,Math.min(cv.height-1,Math.round((e.clientY-r.top)*cv.height/r.height)))]};
+let down=null;
+cv.addEventListener("pointerdown",e=>{if(e.button)return;cv.setPointerCapture(e.pointerId);const p=pos(e);down={s:p,l:p,t:performance.now(),m:false,w:0};send(`press ${p[0]} ${p[1]}`)});
+cv.addEventListener("pointermove",e=>{if(!down)return;const p=pos(e),n=performance.now();if(!down.m&&Math.hypot(p[0]-down.s[0],p[1]-down.s[1])<12)return;if(n-down.w<40)return;down.m=true;down.w=n;send(`drag ${p[0]} ${p[1]} ${p[0]-down.l[0]} ${p[1]-down.l[1]}`);down.l=p});
+const off=e=>{if(!down)return;const p=pos(e),d=down;down=null;if(d.m){if(p[0]!==d.l[0]||p[1]!==d.l[1])send(`drag ${p[0]} ${p[1]} ${p[0]-d.l[0]} ${p[1]-d.l[1]}`);send(`release ${p[0]} ${p[1]}`)}else send((performance.now()-d.t<600?"lift ":"release ")+d.s.join(" "))};
+cv.addEventListener("pointerup",off);cv.addEventListener("pointercancel",off);
+const KL=[["Radio",15],["Media",1],["Phone",3],["Voice",50]],KR=[["Menu",78],["Nav",4],["Traffic",5],["Car",6],["App",114]],KW=[["Phone","53@4"],["Previous","47@4"],["Next","46@4"],["Voice","50@4"],["Mute","57@4"]];
+for(const[w,l]of[["kl",KL],["kr",KR],["kw",KW]])for(const[n,k]of l){const b=document.createElement("button");b.textContent=n;b.dataset.key=k;const f=e=>{if(b.held){const w=150-(performance.now()-b.held);b.held=0;setTimeout(()=>send(`key ${k} 0`),Math.max(0,w))}};b.addEventListener("pointerdown",e=>{if(e.button)return;b.setPointerCapture(e.pointerId);b.held=performance.now();send(`key ${k} 1`)});b.addEventListener("pointerup",f);b.addEventListener("pointercancel",f);b.addEventListener("click",e=>{if(e.detail===0)send(`key ${k}`)});$(w).append(b)}
+document.addEventListener("click",async e=>{const b=e.target.closest("button");if(!b)return;if(b.dataset.do)send(b.dataset.do);if(b.dataset.pick){b.disabled=true;try{const t=await(await api("pick",b.dataset.pick)).text();if(t)$(b.dataset.to).value=t}finally{b.disabled=false}}});
+const tune=k=>{$("dial").value=k;$("fm").textContent=(k/1000).toFixed(1)+" MHz"};
+$("dial").addEventListener("input",e=>tune(+e.target.value));$("dial").addEventListener("change",e=>send("radio "+e.target.value));
+for(const[k,n]of[[88300,"Test One"],[93500,"Test Two"],[97700,"Test Three"],[101900,"Test Four"],[105400,"Test Five"]]){const b=document.createElement("button");b.textContent=n;b.onclick=()=>{tune(k);send("radio "+k)};$("st").append(b)}
+$("ring").onclick=()=>{const n=$("num").value.replace(/[^0-9+*#]/g,"");if(n)send("call in "+n)};
+$("send").onclick=()=>{const c=$("cmd").value;if(c){send(c);$("cmd").select()}};$("cmd").addEventListener("keydown",e=>{if(e.key==="Enter")$("send").click()});
+$("start").onclick=async()=>{const v={firmware:$("firmware").value.trim(),jar:$("jar").value.trim(),before:$("before").value.trim(),notice:$("notice").checked?1:0,mode:$("shell").checked?"shell":"hmi"};$("start").disabled=true;try{await api("start",Object.entries(v).map(([k,x])=>k+"="+x).join("\n"));if(v.mode==="shell")$("con").open=true;await sleep(1500)}finally{$("start").disabled=false}};
+$("again").onclick=()=>api("start","");$("stop").onclick=()=>api("stop","");$("quit").onclick=()=>api("quit","");$("forget").onclick=async()=>{await api("forget","");$("forgot").textContent="Done. It starts as new."};
+$("shot").onclick=()=>cv.toBlob(b=>{const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download="mhi2-screen.png";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),9000)});
+watch();drawing();messages();
+</script></html>
