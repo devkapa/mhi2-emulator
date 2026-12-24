@@ -55,4 +55,4 @@ The firmware files are only read; the unit's writes stay in memory. Results go t
 
 ## Licence
 
-No licence has been chosen yet. Unicorn is GPL-2.0; it is linked, not included.
+GNU GPL, version 2 or (at your option) any later version; the text is in `LICENSE`. Version 2 is included because Unicorn, which this links to but does not contain, is GPL-2.0.
