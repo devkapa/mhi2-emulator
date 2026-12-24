@@ -11,5 +11,7 @@ c() { curl -s -o "$d/body" -w '%{http_code}' "$@"; }
 [ "$(c -H "X-Key: $k" $u/api/state)" = 200 ]; grep -q '"idle"' "$d/body"
 printf 'firmware=/nowhere\nmode=hmi' | c -X POST -H "X-Key: $k" --data-binary @- $u/api/start > /dev/null; sleep 4
 [ "$(c -H "X-Key: $k" $u/api/state)" = 200 ]; grep -q '"stopped"' "$d/body"; grep -q "was not found" "$d/body"   # a wrong folder is named, not a crash
+c -X POST -H "X-Key: $k" --data-binary x $u/api/stop > /dev/null; sleep 5                             # starts itself again, clean, same page
+[ "$(c -H "X-Key: $k" $u/api/state)" = 200 ]; grep -q '"idle"' "$d/body"
 c -X POST -H "X-Key: $k" --data-binary x $u/api/quit > /dev/null; sleep 3
 if c $u/ > /dev/null; then echo "it did not quit"; exit 1; fi; echo "window ok"

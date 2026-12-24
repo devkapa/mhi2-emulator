@@ -15,7 +15,7 @@ cd "$here"; "$PY" tools/embed.py "$b/assets.h" page_html=app/page.html boot_sh=g
 f="-O2 -Wall -Wno-unused -I$b -Isrc -I$UC/include"
 case "$($CC -dumpmachine)" in
  *darwin*|*apple*) # a double-clickable application; Unicorn is linked in
-  a="$out/MHI2 emulator.app/Contents"; mkdir -p "$a/MacOS"; $CC $f ${ARCH:-} src/app.c "$UC/lib/libunicorn.a" -o "$a/MacOS/mhi2-emulator"
+  a="$out/MHI2 emulator.app/Contents"; mkdir -p "$a/MacOS"; export MACOSX_DEPLOYMENT_TARGET=11.0; $CC $f ${ARCH:-} src/app.c "$UC/lib/libunicorn.a" -o "$a/MacOS/mhi2-emulator"
   sed "s/VERSION/${VERSION:-0}/" app/Info.plist > "$a/Info.plist"; codesign -s - -f "$out/MHI2 emulator.app" 2>/dev/null || true; echo "$out/MHI2 emulator.app";;
  *mingw*) cp "$UC"/lib/unicorn.dll "$out/"; $CC $f src/app.c "$out/unicorn.dll" -o "$out/mhi2-emulator.exe" -static -lpthread -lws2_32 -lwinmm -lole32 -lshell32 -lcomdlg32 -luuid; echo "$out/mhi2-emulator.exe";;
  *) l="$UC/lib/libunicorn.so.2"; if [ -f "$UC/lib/libunicorn.a" ]; then l="$UC/lib/libunicorn.a"; else cp "$l" "$out/"; fi; $CC $f src/app.c "$l" -o "$out/mhi2-emulator" '-Wl,-rpath,$ORIGIN' -lpthread -lm; echo "$out/mhi2-emulator";;
