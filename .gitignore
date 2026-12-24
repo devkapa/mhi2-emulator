@@ -1,0 +1,9 @@
+work/
+firmware/
+*.img
+*.ifs
+*.jxe
+*.jar
+*.tape
+*.png
+.DS_Store

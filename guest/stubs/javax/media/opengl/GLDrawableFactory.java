@@ -1,0 +1,3 @@
+// only what guest/emu compiles against; the real one is in the unit
+package javax.media.opengl;
+public abstract class GLDrawableFactory { public abstract AbstractGraphicsConfiguration chooseGraphicsConfiguration(GLCapabilities c, GLCapabilitiesChooser h, AbstractGraphicsDevice d); public abstract GLDrawable getGLDrawable(Object w, GLCapabilities c, GLCapabilitiesChooser h); public abstract boolean canCreateGLPbuffer(); public abstract GLPbuffer createGLPbuffer(GLCapabilities c, GLCapabilitiesChooser h, int w, int ht, GLContext s); public abstract GLContext createExternalGLContext(); public abstract boolean canCreateExternalGLDrawable(); public abstract GLDrawable createExternalGLDrawable(); }

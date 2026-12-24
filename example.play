@@ -1,0 +1,5 @@
+# <seconds since the HMI started> <action>: tap x y | press x y | drag x y dx dy | release x y | key id [state]
+#   | file <path in the unit> <text, \n = new line, - = delete> | <Service>[/instance].<method> v1,v2,...
+# The main menu is up after about 55 seconds and takes taps after about 65.
+70 tap 213 170
+80 tap 497 410

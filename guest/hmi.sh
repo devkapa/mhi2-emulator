@@ -1,0 +1,11 @@
+# the HMI through the unit's own lsd.sh, with the stand-in car and screen instead of bundles 1 (services) and 7 (display)
+C=/dev/shmem
+sed -e 's#^Bundle.Activator.1 .*#Bundle.Activator.1 = emu.Car#;s#^Bundle.Activator.7 .*#Bundle.Activator.7 = emu.Screen#' /mnt/app/eso/hmi/lsd/config/bundles.properties > $C/bundles.properties
+E="-Dbundles.properties=$C/bundles.properties -Demu.car=$C/car.properties -Dopengl.factory.class.name=emu.Screen -Demu.tape=/dev/mnand0t201"
+[ -s $C/car.play ] && E="$E -Demu.play=$C/car.play"
+B=$C/emu.jar; [ -s $C/ct.jar ] && B=$C/ct.jar:$B
+export PRE="-Xbootclasspath/p:$B" E # after the unit's own options: the last -D counts
+sed -e 's#^\$J9 .*#$J9 $PRE $VMOPTIONS $E $BOOTCLASSPATH -jxe $HMI_JXE#' /mnt/app/eso/hmi/lsd/lsd.sh > $C/lsd.sh
+[ -s $C/before.sh ] && ksh $C/before.sh
+cd /mnt/app/eso; ksh $C/lsd.sh &
+sleep $((SECONDS_TO_RUN-25)); for f in $SHOW; do echo "## $f"; cat $f; done
