@@ -16,7 +16,7 @@ A page opens in your browser. Choose the update's folder and press Start. The fi
 
 The program answers only on your own computer (127.0.0.1) and only to its own page. The firmware folder is only read. What the HMI saves is kept in the program's data folder (`--help` shows it) until you press "Forget the unit's saved settings".
 
-**How far this is tested:** with one firmware, `MHI2_ER_VWG13_K4525` (HMI H29.319.75), on one Apple-silicon Mac. The Intel, Windows and Linux programs are built and checked automatically with a small test program on the emulated board, but nobody has yet run them with a firmware. Reports are welcome.
+**How far this is tested:** with one firmware, `MHI2_ER_VWG13_K4525` (HMI H29.319.75), on one Apple-silicon Mac. The Intel Mac program ran the same firmware there through Rosetta, about ten times slower. The Windows and Linux programs are built and checked automatically with a small test program on the emulated board, but nobody has yet run them with a firmware. The build machines are about 2.5 times slower than that Mac in the small test, so expect a longer start on a PC. Reports are welcome.
 
 ## What does not work
 

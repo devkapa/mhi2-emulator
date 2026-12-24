@@ -2,4 +2,4 @@ The emulator as a program with a window, for Mac (Apple silicon and Intel), Wind
 
 No Volkswagen software is included. The programs are not signed; READ-ME-FIRST.txt says what to click.
 
-Tested with a firmware (K4525) on an Apple-silicon Mac only. The other three are built and checked automatically with a small test program, not yet with a firmware.
+Tested with a firmware (K4525) on an Apple-silicon Mac; the Intel Mac program too, but only through Rosetta, where it is slow. The Windows and Linux programs are built and checked automatically with a small test program, not yet with a firmware.

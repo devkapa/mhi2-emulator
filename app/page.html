@@ -35,7 +35,7 @@ main{max-width:1520px;margin:0 auto;padding:0 20px 28px;display:grid;gap:16px}
 <div class="row"><button id="forget">Forget the unit's saved settings</button><span id="forgot" class="dim"></span></div></details>
 <div class="row"><button class="main" id="start">Start</button><span id="why" style="color:var(--bad)"></span></div></section>
 <div id="unit"><div class="keys" id="kl"></div>
-<div id="glass"><div id="under">The phone's CarPlay picture goes here</div><canvas id="gl" width="1280" height="640" tabindex="0" aria-label="Screen of the unit"></canvas><div id="veil"><p id="vt"></p><progress id="vp" max="70" hidden></progress></div></div>
+<div id="glass"><div id="under">The phone's CarPlay picture goes here</div><canvas id="gl" width="1280" height="640" tabindex="0" aria-label="Screen of the unit"></canvas><div id="veil"><p id="vt"></p><progress id="vp" max="75" hidden></progress></div></div>
 <div class="keys" id="kr"></div></div>
 <div id="panels">
 <section><h2>Car</h2><div class="row"><button data-do="DSIPowerManagement.updateClampSignal ClampSignal(true,true,true,false),1">Ignition on</button><button data-do="DSIPowerManagement.updateClampSignal ClampSignal(true,false,false,false),1">Ignition off</button></div><div class="row"><button data-do="DSIKeyPanel.updateEncoder2 13,16,-1,0,1" aria-label="Turn the knob left">Knob ↺</button><button data-do="key 16">Knob press</button><button data-do="DSIKeyPanel.updateEncoder2 13,16,1,0,1" aria-label="Turn the knob right">Knob ↻</button></div><div class="row"><button data-do="DSIKeyPanel.updateEncoder2 13,17,-1,0,1">Volume −</button><button data-do="DSIKeyPanel.updateEncoder2 13,17,1,0,1">Volume +</button></div><p class="dim">Drag on the screen with the mouse to scroll, as with a finger.</p></section>
@@ -125,8 +125,8 @@ function view(){const st=S.state||"idle",run=st==="running",shell=S.mode==="shel
   $("setup").hidden=!(st==="idle"||st==="stopped");$("why").textContent=st==="stopped"?S.note:"";
   $("unit").hidden=shell&&run;$("unit").style.display=shell&&run?"none":"";$("panels").style.display=run&&!shell?"":"none";
   $("again").disabled=$("stop").disabled=!(run||st==="preparing");$("shot").disabled=!pic;
-  $("veil").hidden=!!pic;$("vp").hidden=!(run&&!pic);$("vp").value=S.seconds||0;
-  $("vt").textContent=vnote||(!up?"The program was closed. Start it again to go on.":st==="idle"?"The unit is off.":st==="stopped"?"The unit is off.":st==="preparing"?S.note+"…":"The unit is starting. Its first picture takes about a minute.")}
+  $("veil").hidden=!!pic;$("vp").hidden=!(run&&!pic&&S.seconds<=100);$("vp").value=S.seconds||0;
+  $("vt").textContent=vnote||(!up?"The program was closed. Start it again to go on.":st==="idle"?"The unit is off.":st==="stopped"?"The unit is off.":st==="preparing"?S.note+"…":S.seconds>100?"Still starting. This computer runs the unit more slowly; the first picture can take several minutes.":"The unit is starting. Its first picture takes about a minute.")}
 let filled=false;
 async function watch(){for(;;){try{S=await(await api("state")).json();up=true;if(!filled){filled=true;for(const k of["firmware","jar","before"])$(k).value=S[k];$("notice").checked=S.notice==="1";$("shell").checked=S.mode==="shell";if(S.mode==="shell")$("con").open=true}}catch(e){up=false;if(e.message==="403"){location.reload();return}}view();await sleep(up?1000:700)}}
 async function messages(){let from=0;const el=$("log");for(;;){await sleep($("con").open||!("ctx"in S)?500:900);try{const t=await(await api("log?from="+from)).text(),i=t.indexOf("\n"),end=+t.slice(0,i);if(end<from){from=0;el.textContent="";continue}from=end;const x=t.slice(i+1);if(!x)continue;
