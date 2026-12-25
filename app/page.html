@@ -183,7 +183,7 @@ function carplay(){const log=t=>{const el=$("log");el.append("[phone] "+t+"\n");
 if("VideoDecoder"in window&&"VideoEncoder"in window)carplay();else{$("cphint").textContent="This browser cannot decode or make H.264 video, so the CarPlay phone is off. Use a current Chrome, Edge or Safari.";for(const i of["near","away","straight","comes","trip"])$(i).disabled=true}
 const run=c=>{$("con").open=true;send("file /dev/shmem/emu.run "+c)};
 $("runcard").onclick=()=>run("ksh /fs/sda0/mod/custom.sh");$("shgo").onclick=()=>{if($("sh").value)run($("sh").value)};$("sh").addEventListener("keydown",e=>{if(e.key==="Enter")$("shgo").click()});
-$("back").onclick=async()=>{const[n,p]=(await(await api("cardback","")).text()).split("\n");$("backp").textContent=+n?n+" files, copied to "+p:"The unit has not written to the card."};
+$("back").onclick=async()=>{const[n,p]=(await(await api("cardback","")).text()).split("\n");$("backp").textContent=+n?n+(+n===1?" file":" files")+", copied to "+p:"The unit has not written to the card."};
 $("reset").onclick=async()=>{await api("reset","");$("resetp").textContent="Done. The next start has only the update's own files."};
 setInterval(()=>{if(S.state==="running"){$("cardp").textContent=S.card?"In the unit as /fs/sda0: "+S.card:"No SD card chosen. Stop the unit to choose a folder as the card.";$("runcard").disabled=$("back").disabled=!S.card}},1000);
 Object.assign(window,{emu:{get phone(){return phone},get av(){return AV},M,run}});
