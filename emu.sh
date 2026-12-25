@@ -30,6 +30,7 @@ if [ "$mode" = prepare ] || newer "$T/boot.ifs" "$s1" "$s2" "$here/guest/boot.sh
 fi
 if [ "$mode" != shell ] && [ "$mode" != run ] && newer "$T/emu.jar" "$here"/guest/emu/*.java; then
   J="${JDK:-$(/usr/libexec/java_home -v 1.8 2>/dev/null || true)}"; [ -x "$J/bin/javac" ] || die "need a JDK 8 (the unit runs Java 1.3 class files): set JDK=<its folder>"
+  case "$("$J/bin/javac" -version 2>&1)" in *" 1."[5-8]*) ;; *) die "$J is not a JDK 8 (newer ones cannot make the unit's Java 1.3 class files): set JDK=<its folder>";; esac
   rm -rf "${T:?}/cls"; mkdir -p "$T/cls/stubs" "$T/cls/emu"
   "$J/bin/javac" -source 1.3 -target 1.3 -nowarn -Xlint:-options -encoding UTF-8 -d "$T/cls/stubs" $(find "$here/guest/stubs" -name '*.java')
   "$J/bin/javac" -source 1.3 -target 1.3 -nowarn -Xlint:-options -encoding UTF-8 -classpath "$T/cls/stubs" -d "$T/cls/emu" "$here"/guest/emu/*.java

@@ -9,7 +9,7 @@ import java.util.*;
  * Also the amplifier (which source is heard, volume, mute), a USB stick with made-up tracks, a navigation without VW's map data and
  * the ignition. What would be heard is reported as "[car] sound ..." lines; the window makes the sound.
  * Driver actions: "call in <number>", "call answer", "call end", "phone connect", "phone disconnect", "radio <kHz>",
- * "volume <+n|-n|mute>", "ignition on|off", "usb in|out", "media play|pause|next|previous".
+ * "volume <+n|-n|mute>", "ignition on|off", "power" (the key at the screen), "usb in|out", "media play|pause|next|previous".
  */
 final class Devices {
     private final Car car;
@@ -149,9 +149,14 @@ final class Devices {
         return false;
     }
 
-    private boolean dark;
+    private boolean dark, off;
+    /** The power key at the screen: the unit goes off and on again with the ignition as it is. */
+    private void power() {
+        Car.Service v = car.live("DSIPowerManagement/0"); if (v == null || dark) return; off = !off;
+        v.say2("updatePowerManagementState", off ? "2,3,1" : "1,2,1", null); Car.say("power " + (off ? "off" : "on"));
+    }
     private void ignition(boolean on) {
-        Car.Service v = car.live("DSIPowerManagement/0"); if (v == null) return; dark = !on;
+        Car.Service v = car.live("DSIPowerManagement/0"); if (v == null) return; dark = !on; off = false;
         v.say2("updateClampSignal", on ? "ClampSignal(true,true,true,false),1" : "ClampSignal(false,false,false,false),1", null);
         v.say2("updatePowerManagementState", on ? "1,2,1" : "2,3,1", null); Car.say("power " + (on ? "on" : "off"));
     }
@@ -313,10 +318,11 @@ final class Devices {
     /** The driver script's words: true = done here. */
     boolean act(String w, String r) {
         if (w.equals("call")) { if (r.startsWith("in")) { number = r.substring(2).trim(); calling(3); } else calling(r.equals("answer") ? 4 : 0); return true; }
-        if (w.equals("volume")) { if (r.equals("mute")) { Car.Service v = car.live("DSIAudioManagement/0"); if (v != null) sound(v, "DSIAudioManagement", over.contains(new Integer(8)) ? "releaseConnection" : "requestConnection", new Object[] { new Integer(8) }); } else { int c = active() == 8 ? ent : active(); loud(c, volume(c) + Integer.parseInt(r.startsWith("+") ? r.substring(1) : r)); } return true; }
+        if (w.equals("volume")) { if (r.equals("mute")) { Car.Service v = car.live("DSIAudioManagement/0"); if (v != null) sound(v, "DSIAudioManagement", over.contains(new Integer(8)) ? "releaseConnection" : "requestConnection", new Object[] { new Integer(8) }); } else { int c = active() == 8 ? ent : active(), d = Integer.parseInt(r.startsWith("+") ? r.substring(1) : r); Car.Service k = car.live("DSIKeyPanel/0"); if (k != null && !dark && !off) k.say2("updateEncoder2", "13,17," + d + ",0,1", null);   /* the HMI only shows its bar; the amplifier changes the volume */ loud(c, volume(c) + d); } return true; }
         if (w.equals("cluster")) {   // "phone": the steering wheel's phone key; "dial <number>": a number picked in the cluster's list
             if (r.startsWith("dial ")) { Car.Service v = car.live("DSIBAP/0"); String t = r.substring(5).trim(); byte[] d = new byte[t.length() + 2]; d[0] = (byte) t.length(); /* number, then an empty name */ for (int k = 0; k < t.length(); k++) d[k + 1] = (byte) t.charAt(k); if (v != null) v.bytes("indicationByteSequence", 40, 26, 4, d); }
             else if (!handset()) Car.say("cluster no call"); return true; }
+        if (w.equals("power")) { power(); return true; }
         if (w.equals("ignition")) { ignition(r.equals("on")); return true; }
         if (w.equals("usb")) { stick = r.equals("in"); if (!stick) playing = 0; Car.Service v = car.live("DSIMediaBase/0"); if (v != null) { v.now("updateDeviceList"); v.now("updateMediaList"); } return true; }
         if (w.equals("media")) { Car.Service v = car.live("DSIMediaPlayer/0"); if (v == null || playing == 0) return true; if (r.equals("next")) step(v, 1); else if (r.equals("previous")) step(v, -1); else state(v, r.equals("play") ? 3 : 5); return true; }

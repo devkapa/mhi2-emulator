@@ -6,8 +6,9 @@ Mac:      open "MHI2 emulator". The first time macOS says it cannot check the pr
 Windows:  open mhi2-emulator.exe. Keep unicorn.dll next to it. SmartScreen may ask once: "More info", "Run anyway".
 Linux:    run ./mhi2-emulator (glibc 2.35 or newer).
 
-A page opens in your browser. Choose the folder of an unpacked MHI2 update you own and press Start; the first picture takes
-about a minute. No Volkswagen software is included, and none is sent anywhere: the program only answers on your own computer.
+A page opens in your browser. Choose the MHI2 update package you downloaded (.7z or .zip) and press Start. It is unpacked
+once, which needs about 1.5 GB of disk space and a minute or more. After that the first picture takes
+about half a minute on a fast computer. No Volkswagen software is included, and none is sent anywhere: the program only answers on your own computer.
 
 GPL-2.0-or-later. Source, manual and known limits: https://github.com/devkapa/mhi2-emulator
 The processor emulation is Unicorn 2.1.4 (GPL-2.0): https://github.com/unicorn-engine/unicorn/tree/2.1.4

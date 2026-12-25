@@ -1,9 +1,10 @@
 // The emulator as one program with a window: a small web server on this computer only (127.0.0.1) shows app/page.html in the
-// browser, takes the user's clicks there to the unit and sends its drawing back. Contains no firmware: the user names the folder
-// of an unpacked MHI2 update, which is only read. What it makes goes to the program's own data folder.
+// browser, takes the user's clicks there to the unit and sends its drawing back. Contains no firmware: the user names the
+// update package as downloaded (.7z, .zip) or the folder of an unpacked one, which is only read. What it makes goes to the program's own data folder.
 #define APP 1
 #include "os.h"
 #include "prep.h"
+#include "unpack.h"
 #include "assets.h" // made by tools/embed.py from app/page.html, guest/*.sh, car.properties and emu.jar
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
@@ -76,15 +77,40 @@ static int exists(const char *f, uint64_t *n, long long *t) {
 #endif
   if (n) *n = s.st_size; if (t) *t = s.st_mtime; return 1; }
 // <folder>[/MMX2]/<part>/<number>/default/<name>, the layout of an unpacked update
+static char fwroot[1700];
 static int image(char *o, size_t z, const char *part, const char *name) {
-  static const char *up[] = { "", "/MMX2" }; const char *fw = setting("firmware");
+  static const char *up[] = { "", "/MMX2" }; const char *fw = fwroot;
   for (int u = 0; u < 2; u++) for (int k = 0; k < 256; k++) { snprintf(o, z, "%s%s/%s/%d/default/%s", fw, up[u], part, k, name); if (exists(o, 0, 0)) return 0; }
-  return no("%s/<number>/default/%s was not found in %s. Choose the folder of an unpacked MHI2 update that contains the folders app, efs-sys, mifs-stage1 and mifs-stage2 (often called MMX2).", part, name, *fw ? fw : "(no folder chosen)"); }
+  return no("%s/<number>/default/%s was not found in %s. Choose the update package you downloaded (.7z or .zip), or the folder of an unpacked one that contains the folders app, efs-sys, mifs-stage1 and mifs-stage2 (often called MMX2).", part, name, *fw ? fw : "(no folder chosen)"); }
+
+static void unpacking(int pc) { char t[120]; snprintf(t, sizeof t, "Unpacking the update, %d %% (first time only)", pc); phase("preparing", t); }
+static int isfile(const char *f) {
+#ifdef _WIN32
+  struct _stat64 s; return !_wstat64(wide(f), &s) && (s.st_mode & _S_IFREG);
+#else
+  struct stat s; return !stat(f, &s) && S_ISREG(s.st_mode);
+#endif
+}
+static void moved(const char *a, const char *b) {
+#ifdef _WIN32
+  MoveFileExW(wide(a), wide(b), MOVEFILE_REPLACE_EXISTING);
+#else
+  rename(a, b);
+#endif
+}
+// a package is unpacked once into the data folder; afterwards the package itself is no longer needed
+static int source(void) { const char *fw = setting("firmware"); char mark[1800], from[2100]; uint64_t n = 0; long long t = 0; snprintf(fwroot, sizeof fwroot, "%s", fw); snprintf(mark, sizeof mark, "%s", in("firmware/from"));
+  buf b = slurp(mark); size_t l = strlen(fw); int mine = b.b && *fw && !strncmp((char *)b.b, fw, l) && b.b[l] == '\n', file = isfile(fw); if (file) exists(fw, &n, &t); snprintf(from, sizeof from, "%s\n%llu %lld\n", fw, (unsigned long long)n, t);
+  if (!file && !(mine && !exists(fw, 0, 0))) { free(b.b); return 0; } snprintf(fwroot, sizeof fwroot, "%s", in("firmware")); int done = mine && (!file || !strcmp((char *)b.b, from)); free(b.b); if (done) return 0;
+  unlink(mark); unpacking(0); if (unpack(fw, fwroot, unpacking)) return -1; return spit(mark, from, strlen(from)); }
+// what was installed in the unit belongs to one firmware: another one gets its own copy, and the first one's waits for its return
+static void whose(const char *s1, const char *s2) { buf a = slurp(s1), b = slurp(s2); char id[20], old[20] = ""; snprintf(id, sizeof id, "%08x", crc(crc(0, a.b, a.n), b.b, b.n)); free(a.b); free(b.b); buf o = slurp(in("unit.of")); if (o.b && o.n < sizeof old) strcpy(old, (char *)o.b); free(o.b); if (!strcmp(old, id)) return;
+  char f[40]; if (*old && exists(in("unit"), 0, 0)) { snprintf(f, sizeof f, "unit-%s", old); moved(in("unit"), in(f)); } snprintf(f, sizeof f, "unit-%s", id); if (*old && exists(in(f), 0, 0)) moved(in(f), in("unit")); spit(in("unit.of"), id, 8); }
 
 static int prepare(char *av, size_t z, char **v) { // makes what the start needs; fills the engine's arguments
   char app[2000], efs[2000], s1[2000], s2[2000], want[4200], script[32768]; uint64_t n1, n2; long long t1, t2;
-  if (image(app, sizeof app, "app", "app.img") || image(efs, sizeof efs, "efs-sys", "efs-system.img") || image(s1, sizeof s1, "mifs-stage1", "mifs-stage1.img") || image(s2, sizeof s2, "mifs-stage2", "mifs-stage2.img")) return -1;
-  exists(s1, &n1, &t1); exists(s2, &n2, &t2); snprintf(want, sizeof want, "%s %llu %lld %s %llu %lld %u", s1, (unsigned long long)n1, t1, s2, (unsigned long long)n2, t2, (unsigned)sizeof a_boot_sh);
+  if (source()) return -1; if (image(app, sizeof app, "app", "app.img") || image(efs, sizeof efs, "efs-sys", "efs-system.img") || image(s1, sizeof s1, "mifs-stage1", "mifs-stage1.img") || image(s2, sizeof s2, "mifs-stage2", "mifs-stage2.img")) return -1;
+  whose(s1, s2); exists(s1, &n1, &t1); exists(s2, &n2, &t2); snprintf(want, sizeof want, "%s %llu %lld %s %llu %lld %u", s1, (unsigned long long)n1, t1, s2, (unsigned long long)n2, t2, (unsigned)sizeof a_boot_sh);
   buf have = slurp(in("made")); uint64_t x; int ok = have.b && !strcmp((char *)have.b, want) && exists(in("boot.ifs"), &x, 0) && exists(in("stage2.ifs"), &x, 0); free(have.b);
   if (!ok) { phase("preparing", "Unpacking the start images (first time only)"); long n = stage2(s2, in("stage2.ifs")); if (n < 0) return -1; const char *b = (const char *)a_boot_sh, *q = strstr(b, "STAGE2SIZE"); snprintf(script, sizeof script, "%.*s%ld%s", (int)(q - b), b, n, q + 10); if (stage1(s1, in("boot.ifs"), script) || spit(in("made"), want, strlen(want))) return -1; }
   phase("preparing", "Starting the unit"); pack p; memset(&p, 0, sizeof p); int shell = !strcmp(setting("mode"), "shell");
@@ -205,7 +231,7 @@ static void *serve(void *x) { sock s = (sock)(intptr_t)x; char *r = calloc(1, 70
   else if (!strcmp(what, "/api/map")) { buf f = slurp(setting("map")); if (f.b) { answer(s, "200 OK", "application/octet-stream", f.b, f.n); free(f.b); } else answer(s, "404 Not Found", "text/plain", "no", 2); }
   else if (!post) answer(s, "404 Not Found", "text/plain", "no", 2);
   else if (!strcmp(what, "/api/do")) { command(b, want); text(s, "ok"); }
-  else if (!strcmp(what, "/api/start")) { char *c = malloc(want + 1); memcpy(c, b, want); c[want] = 0; pthread_mutex_lock(&mu); read_settings(c); int idle = !strcmp(state, "idle"); pthread_mutex_unlock(&mu); free(c); save_settings(); text(s, "ok"); if (idle) go(); else detach(again1); }
+  else if (!strcmp(what, "/api/start")) { char *c = malloc(want + 1); memcpy(c, b, want); c[want] = 0; pthread_mutex_lock(&mu); read_settings(c); int idle = !strcmp(state, "idle"), busy = !strcmp(state, "preparing"); pthread_mutex_unlock(&mu); free(c); save_settings(); text(s, "ok"); if (idle) go(); else if (!busy) detach(again1); }
   else if (!strcmp(what, "/api/stop")) { text(s, "ok"); detach(again0); }
   else if (!strcmp(what, "/api/forget")) { pthread_mutex_lock(&mu); nmem = memdirty = 0; pthread_mutex_unlock(&mu); spit(in("memory"), "", 0); text(s, "ok"); }
   else if (!strcmp(what, "/api/reset")) { free(dirty); dirty = 0; unlink(in("unit")); text(s, "ok"); } // the unit's storage as in the update again, from the next start
@@ -242,7 +268,7 @@ int main(int c, char **v) { int start = 0, browser = 1, back = 0; const char *te
   places(v[0]); buf st = slurp(in("settings")); if (st.b) { read_settings((char *)st.b); free(st.b); } if (!*setting("mode")) strcpy(setting("mode"), "hmi");
   for (int i = 1; i < c; i++) { if (!strcmp(v[i], "--port") && i + 1 < c) port = atoi(v[++i]); else if (!strcmp(v[i], "--key") && i + 1 < c) snprintf(key, sizeof key, "%s", v[++i]); else if (!strcmp(v[i], "--again")) back = 1; else if (!strcmp(v[i], "--start")) start = 1; else if (!strcmp(v[i], "--no-browser")) browser = 0;
     else if (!strcmp(v[i], "--firmware") && i + 1 < c) snprintf(setting("firmware"), sizeof SV[0], "%s", v[++i]); else if (!strcmp(v[i], "--selftest") && i + 1 < c) test = v[++i];
-    else { printf("mhi2-emulator [--firmware <folder>] [--start] [--port <n>] [--no-browser]\nOpens its window in the browser. Data folder: %s\n", dir); return strcmp(v[i], "--help") != 0; } }
+    else { printf("mhi2-emulator [--firmware <package or folder>] [--start] [--port <n>] [--no-browser]\nOpens its window in the browser. Data folder: %s\n", dir); return strcmp(v[i], "--help") != 0; } }
   if (test) { char *a[] = { "mhi2", "-m", "64", "-s", "20", "-e", "self-test ok", (char *)test }; emulate(8, a); nap(100000); fwrite(lg, 1, ln, stdout); return !(ln && strstr(lg, "self-test ok")); } // a small program of our own on the emulated board, no firmware needed
   if (!*setting("firmware")) { char f[2100]; snprintf(f, sizeof f, "%s", self); char *q = strrchr(f, '/'), *w = strrchr(f, '\\'); if (w > q) q = w; if (q) { strcpy(q + 1, "firmware"); if (exists(f, 0, 0)) snprintf(setting("firmware"), sizeof SV[0], "%s", f); } }
   if (!key[0]) { uint8_t r[16];

@@ -50,9 +50,10 @@ static uint32_t ptl,ptc,pts,ptat; static double ptst;
 static uint32_t ptcnt(void){ if(!(ptc&1))return ptat; double n=(now()-ptst)*PERIPH/((ptc>>8&255)+1); if(n<=ptat)return ptat-(uint32_t)n; pts=1; n-=ptat; if(ptc&2){ptat=ptl;double per=ptl+1.0;n-=(uint64_t)(n/per)*per;ptst=now()-n*((ptc>>8&255)+1)/PERIPH;return ptl-(uint32_t)n;} ptat=0;ptst=now();return 0; }
 static void ptupd(void){ ptcnt(); line(29,pts&&(ptc&4)); }
 static double gst; static uint64_t gat,gcmp; static uint32_t gct,gsts,ginc; // global timer with comparator: the kernel's clock tick
+static unsigned long long lostt; static unsigned nflush; // ticks behind the real time are caught up one by one; only a long gap (the computer slept) is dropped
 static uint64_t gcnt(void){ return gct&1?gat+(uint64_t)((now()-gst)*PERIPH):gat; }
 static void gset(uint64_t v){ gat=v; gst=now(); }
-static void gupd(void){ uint64_t c=gcnt(); if((gct&3)==3&&c>=gcmp){ gsts=1; if((gct&8)&&ginc)gcmp+=((c-gcmp)/ginc+1)*ginc; } line(27,gsts&&(gct&4)); }
+static void gupd(void){ uint64_t c=gcnt(); if((gct&3)==3&&c>=gcmp){ gsts=1; if((gct&8)&&ginc){uint64_t k=(c-gcmp)/ginc; if(k>2000){lostt+=k;gcmp+=k*ginc;} gcmp+=ginc;} } line(27,gsts&&(gct&4)); }
 static void timers(void){ gupd();  for(int i=0;i<4;i++)tupd(&T[i]); ptupd(); }
 // ---- UARTs
 typedef struct{uint32_t base;int irq;uint8_t ier,lcr,mcr,scr;int thri;uint8_t q[256];int h,t;}uart;
@@ -124,6 +125,11 @@ static void findfault(void){ // Unicorn has no public way to read a fault's addr
 static void openuc(void){ CK(uc_open(UC_ARCH_ARM,UC_MODE_ARM,&uc)); CK(uc_ctl_set_cpu_model(uc,UC_CPU_ARM_CORTEX_A9)); CK(uc_mem_map_ptr(uc,RAMB,ramsz,UC_PROT_ALL,ram));
   uint32_t b[]={0,0x20000000,0x40000000,0x60000000}; if(!ncard){ncard=anon(NCSZ);ncardinit();} CK(uc_mem_map_ptr(uc,NCARD,NCSZ,UC_PROT_READ|UC_PROT_WRITE,ncard)); for(int i=0;i<4;i++)CK(uc_mmio_map(uc,b[i],i==3?NCARD-b[3]:0x20000000,mrd,(void*)(uintptr_t)b[i],mwr,(void*)(uintptr_t)b[i]));
   uc_hook h; CK(uc_hook_add(uc,&h,UC_HOOK_INTR,intr,0,1,0)); CK(uc_hook_add(uc,&h,UC_HOOK_BLOCK,blk,0,1,0)); CK(uc_hook_add(uc,&h,UC_HOOK_MEM_INVALID,badm,0,1,0)); }
+// Data from the storage went past Unicorn into memory: forget the code translated from those pages, and only that (forgetting everything made
+// the unit translate its programs again after every read). Unicorn wants virtual addresses: with the MMU off they are the physical ones.
+static void newcode(void){ uint32_t sc=cp15(1,0,0,0); tbflush=0; nflush++; cp15w(1,0,0,0,sc&~1u);
+  for(uint32_t p=npl;p<=nph;p++)if(newpg[p]){uint32_t e=p;while(e<=nph&&newpg[e])newpg[e++]=0;uc_ctl_remove_cache(uc,(uint64_t)RAMB+((uint64_t)p<<12),(uint64_t)RAMB+((uint64_t)e<<12));p=e;}
+  cp15w(1,0,0,0,sc); }
 static const char*unitf,*cardout;
 static void keepall(void){ if(unitf&&dsk)unit_save(unitf,dsk,dsecs); if(cardout&&card)fprintf(stderr,"[card: %d files new or changed]\n",card_save(cardout)); }
 static void onterm(int s){endat=1e-9;}
@@ -137,7 +143,7 @@ int main(int c,char**v){
 #endif
  const char*img=0,*ldarg=0,*disk=0;int dump=0; for(int i=1;i<c;i++){if(!strcmp(v[i],"-t"))trace++;else if(!strcmp(v[i],"-s"))maxsec=atoi(v[++i]);else if(!strcmp(v[i],"-m"))ramsz=strtoul(v[++i],0,0)<<20;else if(!strcmp(v[i],"-e"))endw=v[++i];else if(!strcmp(v[i],"-n0")){neton=1;}else if(!strcmp(v[i],"-f")){neton=1;if(netfwd(v[++i]))return 2;}else if(!strcmp(v[i],"-d")){disk=v[++i];}else if(!strcmp(v[i],"-c")){if(card_make(v[++i])){fprintf(stderr,"cannot make a card from %s\n",v[i]);return 2;}}else if(!strcmp(v[i],"-C"))cardout=v[++i];else if(!strcmp(v[i],"-w"))unitf=v[++i];else if(!strcmp(v[i],"-o")){tapef=v[++i];tape=anon((size_t)TAPEN*512);}else if(!strcmp(v[i],"-v")){avf=fopen(v[++i],"wb");if(!avf)return 2;}else if(!strcmp(v[i],"-T"))tape=anon((size_t)TAPEN*512);else if(!strcmp(v[i],"-b")){FILE*b=fopen(v[++i],"rb");if(!b)return 2;fseek(b,0,SEEK_END);long z=ftell(b);rewind(b);blobn=(z+511)/512+2048;blob=calloc(blobn,512);fread(blob,1,z,b);fclose(b);}else if(!strcmp(v[i],"-n")){char p[1024];snprintf(p,sizeof p,"%s",v[++i]);char*at=strrchr(p,'@');if(!at)return 2;*at=0;nor_load(p,strtoul(at+1,0,0));}else if(!strcmp(v[i],"-nl"))norlog=60;else if(!strcmp(v[i],"-p"))pctr=atof(v[++i]);else if(!strcmp(v[i],"-dl"))sdlog=200;else if(!strcmp(v[i],"-l"))ldarg=v[++i];else img=v[i];}
   if(disk&&emmc_open(disk)){perror(disk);return 2;} if(disk&&unitf&&unit_load(unitf,dsk,dsecs))fprintf(stderr,"[%s belongs to another firmware: ignored]\n",unitf);
-  ram=anon(ramsz);if(!ram){fprintf(stderr,"not enough memory for the unit's %u MB\n",ramsz>>20);return 2;}H=calloc(HN,sizeof*H); openuc(); findfault(); uc_context_free(cpuctx); cpuctx=0; uc_close(uc); memset(ram,0,0x110000); openuc();
+  ram=anon(ramsz);if(!ram){fprintf(stderr,"not enough memory for the unit's %u MB\n",ramsz>>20);return 2;}H=calloc(HN,sizeof*H);newpg=calloc((ramsz>>12)+2,1); openuc(); findfault(); uc_context_free(cpuctx); cpuctx=0; uc_close(uc); memset(ram,0,0x110000); openuc();
   FILE*f=fopen(img,"rb");if(!f)return 2;size_t n=fread(ram+0xa00800,1,ramsz-0xa00800,f);fclose(f);
   
   if(ldarg){ char p[1024]; snprintf(p,sizeof p,"%s",ldarg); char*at=strrchr(p,'@'); if(!at)return 2; *at=0; uint32_t pa=strtoul(at+1,0,0); f=fopen(p,"rb"); if(!f)return 2; n=fread(ram+(pa-RAMB),1,ramsz-(pa-RAMB),f); fclose(f); fprintf(stderr,"[%s: %zx bytes at %08x]\n",p,n,pa); }
@@ -156,14 +162,15 @@ int main(int c,char**v){
   while(!stopreq&&now()-t0<maxsec&&!(endat&&now()>endat)){ pc=rr(UC_ARM_REG_PC); uint32_t cps=rr(UC_ARM_REG_CPSR); uint64_t b0=blocks; exc=-1;
     uc_err e=uc_emu_start(uc,pc|(cps>>5&1),0xfffffff0,0,0);
     if(exc>=0)deliver(exc); else if(e==UC_ERR_INSN_INVALID){excn[1]++;if(trace>1)fprintf(stderr,"[undef pc %08x]\n",rr(UC_ARM_REG_PC));deliver(1);} else if(e){fprintf(stderr,"\n[stopped: %s pc %08x]\n",uc_strerror(e),rr(UC_ARM_REG_PC));break;}
-    if(tbflush){tbflush=0;uc_ctl_flush_tb(uc);}
+    if(tbflush)newcode();
     timers(); {uart*u=&U[CON];static double lt;if((u->ier&2)&&!u->thri&&now()-lt>0.002){lt=now();u->thri=1;uupd(u);}} if(pctr&&now()-t0>pctr){static int k;if(k++<40)fprintf(stderr,"[pc %08x cpsr %08x lr %08x exc %d pend %d nrun %d top %d]\n",rr(UC_ARM_REG_PC),rr(UC_ARM_REG_CPSR),rr(UC_ARM_REG_LR),exc,pend(),nrun,nrun?run[nrun-1]:-1);}
-    int ch; if(((U[CON].t+1)&255)!=U[CON].h&&(ch=conin())>=0){U[CON].q[U[CON].t]=ch=='\n'?'\r':ch;U[CON].t=(U[CON].t+1)&255;uupd(&U[CON]);}
+    int ch; static double lin; double tn=now(); if(tn-lin>0.001&&((U[CON].t+1)&255)!=U[CON].h){lin=tn;if((ch=conin())>=0){U[CON].q[U[CON].t]=ch=='\n'?'\r':ch;U[CON].t=(U[CON].t+1)&255;uupd(&U[CON]);lin=0;}}
     if(neton&&ncardin())soft[NIRQ>>5]|=1u<<(NIRQ&31);
     irqw=pend()>=0; if(irqw&&!(rr(UC_ARM_REG_CPSR)&0x80)){deliver(5);irqw=0;}
     else if(!irqw&&exc<0&&blocks-b0<8){idle++;nap(100);} }
   fprintf(stderr,"\n[%.1f s, %llu blocks, idle %ld, pc %08x cpsr %08x lr %08x; undef %u svc %u pabt %u dabt %u smc %u; pend %d]\n",now()-t0,(unsigned long long)blocks,idle,rr(UC_ARM_REG_PC),rr(UC_ARM_REG_CPSR),rr(UC_ARM_REG_LR),excn[1],excn[2],excn[3],excn[4],excn[13],pend());
   fprintf(stderr,"[gic pmr %x prio122 %x prio27 %x prio63 %x gdc %x gcc %x nrun %d raw %08x %08x %08x %08x gen %08x %08x %08x %08x act %08x %08x %08x %08x acks122 %u]\n",pmr,prio[122],prio[27],prio[63],gdc,gcc,nrun,raw[0],raw[1],raw[2],raw[3],gen[0],gen[1],gen[2],gen[3],act[0],act[1],act[2],act[3],ack122);
+  fprintf(stderr,"[lost ticks %llu, storage reads into new pages %u]\n",lostt,nflush);
   fprintf(stderr,"[console ier %x lcr %x mcr %x thri %d raw %d enabled %d active %d]\n",U[CON].ier,U[CON].lcr,U[CON].mcr,U[CON].thri,raw[3]>>26&1,gen[3]>>26&1,act[3]>>26&1);
   if(getenv("DUMP")&&(f=fopen(getenv("DUMP"),"wb")))fwrite(ram,1,ramsz,f); tape_save(); keepall(); return 0; }
 #undef main

@@ -2,7 +2,7 @@
 
 Runs the main processor of a Harman **MHI2** head unit (MIB2 High, Nvidia Tegra 3, QNX 6.5) on your computer: the unit's own QNX kernel, its own IBM J9 Java machine and its own user interface, from firmware you supply. It is meant for testing changes to the unit's software before they go near a car, and for looking around without one.
 
-**No firmware is included.** You need the unpacked firmware update of your own unit. This project is not connected with Volkswagen, Harman, Nvidia, BlackBerry or Apple.
+**No firmware is included.** You need the update package of your own unit's firmware, as downloaded (`.7z` or `.zip`). This project is not connected with Volkswagen, Harman, Nvidia, BlackBerry or Apple.
 
 ## Start here: the program with a window
 
@@ -12,11 +12,11 @@ Get the file for your computer from [Releases](https://github.com/devkapa/mhi2-e
 - **Windows** (10 or newer): `mhi2-emulator.exe`, with `unicorn.dll` next to it. SmartScreen may ask once.
 - **Linux** (x86-64, glibc 2.35 or newer): `./mhi2-emulator`.
 
-A page opens in your browser. Choose the update's folder and press Start. The first picture takes about a minute. Then the screen reacts to the mouse as to a finger, and around it are the unit's buttons and knobs. The panels below it:
+A page opens in your browser. Choose the update package you downloaded and press Start. The program takes the four images it needs out of a `.7z` or `.zip` (or the first part, `.001`), checks them against the package's check sums and keeps them in its own folder (about 1.5 GB), so this happens once. RAR and password-protected packages have to be unpacked by you; then choose the folder. Tested with the K4525 update of a Volkswagen MHI2 unit; others may or may not start. The first picture takes about half a minute on a fast computer. Then the screen reacts to the mouse as to a finger, and left of it are the five touch keys of the 9.2-inch unit: Menu, Home, power, volume up and down. In a wide enough window (about 1,450 points) the picture has its own 1280 × 640 points, not enlarged or reduced. The panels below it:
 
 | Panel | What you can do |
 |---|---|
-| Car, Steering wheel | ignition, knobs, volume, the wheel's buttons |
+| Car, Steering wheel | ignition, the wheel's buttons |
 | Sound | hear what the amplifier would play: radio (a made-up programme), USB music, ringtone, CarPlay; use your microphone in CarPlay calls |
 | Instrument cluster | what the unit sends to the display behind the steering wheel: song, route, distance, turn arrow, calls. The wheel's phone key accepts and ends calls |
 | Radio, Phone, USB | five stations, a phone that calls or is called, a USB stick with made-up tracks |
@@ -26,9 +26,9 @@ A page opens in your browser. Choose the update's folder and press Start. The fi
 
 "Try your own changes" loads a jar in front of the HMI's classes. "Keep the unit's storage" keeps what was written to its flash, so a permanent installation can be tried out over several starts; "as new" puts the update's own files back.
 
-**A map.** Volkswagen's map packages are encrypted and tied to a licence for one unit; this program does not get around that and cannot show them. Instead choose an open map file, `.osm.pbf`, `.osm` or GeoJSON, for example an extract of your region from [OpenStreetMap](https://www.openstreetmap.org/copyright). It is drawn under the HMI's own map page (zoom with the knob, drag) and in the simulated phone's map. Without one, navigation says that its data are missing. There is no address search and no route calculation on the unit's side.
+**A map.** Volkswagen's map packages are encrypted and tied to a licence for one unit; this program does not get around that and cannot show them. Instead choose an open map file, `.osm.pbf`, `.osm` or GeoJSON, for example an extract of your region from [OpenStreetMap](https://www.openstreetmap.org/copyright). It is drawn under the HMI's own map page (zoom with the mouse wheel, drag) and in the simulated phone's map. Without one, navigation says that its data are missing. There is no address search and no route calculation on the unit's side.
 
-The program answers only on your own computer (127.0.0.1) and only to its own page. The firmware folder is only read. What the HMI saves is kept in the program's data folder (`--help` shows it) until you press "Forget the unit's saved settings".
+The program answers only on your own computer (127.0.0.1) and only to its own page. The firmware package or folder is only read. What the HMI saves is kept in the program's data folder (`--help` shows it) until you press "Forget the unit's saved settings".
 
 **How far this is tested:** with one firmware, `MHI2_ER_VWG13_K4525` (HMI H29.319.75), on one Apple-silicon Mac. The Intel Mac program ran the same firmware there through Rosetta, about ten times slower. The Windows and Linux programs are built and checked automatically with a small test program on the emulated board, but nobody has yet run them with a firmware. The build machines are about 2.5 times slower than that Mac in the small test, so expect a longer start on a PC. Reports are welcome.
 
@@ -79,6 +79,7 @@ The firmware files are only read; the unit's writes stay in memory. `FILES` puts
 
 - `src/mmxemu.c`, `emmc.h`, `nor.h`: the board around [Unicorn](https://github.com/unicorn-engine/unicorn)'s Cortex-A9: interrupt controller, timers, serial port, eMMC and NOR flash. Two extra partitions on the eMMC carry files in and the recording out.
 - `src/net.h`: the unit's network over a second serial port, the unit's own pppd against a small gateway in the emulator, without special rights on the Mac.
+- `src/unpack.h`: takes the images out of an update package (7z with LZMA/LZMA2, zip); `tools/unpacktest/run.sh` tests it against 7-Zip.
 - `src/card.h`: a folder of yours as an SD card (FAT), and back. `src/av.h` and `guest/native/`: small drivers of our own in place of the unit's for the network card, video decoder, sound output, authentication chip and Bluetooth radio; what the unit's programs give them goes to the window.
 - `app/phone.js`, `app/carplay.js`: the simulated phone. `tools/phone.js` is the same without a window. `app/map.js`: reads and draws the map file. `app/cluster.js`: the instrument cluster.
 - `src/app.c`, `app/page.html`: the program with the window. It contains the core above, prepares the images itself (`src/prep.h`), serves the page and passes the HMI's OpenGL calls to it as they come; the page draws them with WebGL.

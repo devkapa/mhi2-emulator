@@ -14,25 +14,28 @@ static int spit(const char *f, const void *b, size_t n) { char t[2100]; snprintf
 }
 
 // ---- zlib stream -> memory (RFC 1950/1951)
-typedef struct { const uint8_t *p, *e; uint32_t v; int k, bad; uint8_t *o; size_t n, room; } inf;
-static int bits(inf *s, int n) { while (s->k < n) { if (s->p == s->e) { s->bad = 1; return 0; } s->v |= (uint32_t)*s->p++ << s->k; s->k += 8; } int r = s->v & ((1u << n) - 1); s->v >>= n; s->k -= n; return r; }
+// <more> and <flush>, when set, make it work in pieces: the next input, and the output except its last 32 KB (unpack.h)
+typedef struct inf { const uint8_t *p, *e; uint32_t v; int k, bad; uint8_t *o; size_t n, room; int (*more)(struct inf *); void (*flush)(struct inf *, size_t); } inf;
+static int bits(inf *s, int n) { while (s->k < n) { if (s->p == s->e && !(s->more && s->more(s))) { s->bad = 1; return 0; } s->v |= (uint32_t)*s->p++ << s->k; s->k += 8; } int r = s->v & ((1u << n) - 1); s->v >>= n; s->k -= n; return r; }
 typedef struct { uint16_t count[16], sym[288]; } huff;
 static void table(huff *h, const uint8_t *len, int n) { uint16_t at[16]; memset(h, 0, sizeof *h); for (int i = 0; i < n; i++) h->count[len[i]]++; h->count[0] = 0; at[1] = 0; for (int i = 1; i < 15; i++) at[i + 1] = at[i] + h->count[i]; for (int i = 0; i < n; i++) if (len[i]) h->sym[at[len[i]]++] = i; }
 static int symbol(inf *s, const huff *h) { int code = 0, first = 0, at = 0; for (int l = 1; l < 16; l++) { code |= bits(s, 1); int c = h->count[l]; if (code - c < first) return h->sym[at + code - first]; at += c; first = (first + c) << 1; code <<= 1; if (s->bad) return -1; } s->bad = 1; return -1; }
-static void outbyte(inf *s, int c) { if (s->n == s->room) { uint8_t *b = realloc(s->o, s->room = s->room ? s->room * 2 : 1 << 20); if (!b) { s->bad = 1; s->room = s->n; return; } s->o = b; } s->o[s->n++] = c; }
-static buf inflate(const uint8_t *p, size_t n) {
+static void outbyte(inf *s, int c) { if (s->n == s->room && s->flush) s->flush(s, 32768); if (s->n == s->room) { uint8_t *b = realloc(s->o, s->room = s->room ? s->room * 2 : 1 << 20); if (!b) { s->bad = 1; s->room = s->n; return; } s->o = b; } s->o[s->n++] = c; }
+static void deflated(inf *z) {
   static const uint16_t lb[] = { 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258 }, db[] = { 1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577 };
   static const uint8_t lx[] = { 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0 }, dx[] = { 0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13 }, ord[] = { 16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15 };
-  buf none = { 0, 0 }; inf s = { p + 2, p + n }; if (n < 6 || (p[0] & 15) != 8 || (p[0] << 8 | p[1]) % 31) return none; int last = 0;
+  inf s = *z; int last = 0;
   while (!last && !s.bad) { last = bits(&s, 1); int t = bits(&s, 2); uint8_t len[320]; huff L, D;
-    if (t == 0) { s.v = 0; s.k = 0; if (s.e - s.p < 4) { s.bad = 1; break; } int l = s.p[0] | s.p[1] << 8; s.p += 4; if (s.e - s.p < l) { s.bad = 1; break; } while (l--) outbyte(&s, *s.p++); continue; }
+    if (t == 0) { s.v = 0; s.k = 0; int l = bits(&s, 16); bits(&s, 16); while (l-- && !s.bad) outbyte(&s, bits(&s, 8)); continue; }
     if (t == 3) { s.bad = 1; break; }
     if (t == 1) { for (int i = 0; i < 288; i++) len[i] = i < 144 ? 8 : i < 256 ? 9 : i < 280 ? 7 : 8; table(&L, len, 288); memset(len, 5, 30); table(&D, len, 30); }
     else { int nl = bits(&s, 5) + 257, nd = bits(&s, 5) + 1, nc = bits(&s, 4) + 4; memset(len, 0, sizeof len); for (int i = 0; i < nc; i++) len[ord[i]] = bits(&s, 3); table(&L, len, 19); if (nl > 286) { s.bad = 1; break; }
       for (int i = 0; i < nl + nd && !s.bad;) { int c = symbol(&s, &L), v = 0, r; if (c < 16) { len[i++] = c; continue; } if (c == 16) { if (!i) { s.bad = 1; break; } v = len[i - 1]; r = 3 + bits(&s, 2); } else r = c == 17 ? 3 + bits(&s, 3) : 11 + bits(&s, 7); if (i + r > nl + nd) { s.bad = 1; break; } while (r--) len[i++] = v; }
       if (s.bad) break; huff l2; table(&l2, len, nl); table(&D, len + nl, nd); L = l2; }
     for (;;) { int c = symbol(&s, &L); if (s.bad || c == 256) break; if (c < 256) { outbyte(&s, c); continue; } c -= 257; if (c > 28) { s.bad = 1; break; } int l = lb[c] + bits(&s, lx[c]), d = symbol(&s, &D); if (s.bad || d < 0 || d > 29) { s.bad = 1; break; } size_t o = db[d] + bits(&s, dx[d]); if (o > s.n) { s.bad = 1; break; } while (l-- && !s.bad) outbyte(&s, s.o[s.n - o]); } }
-  if (s.bad) { free(s.o); return none; }
+  *z = s; }
+static buf inflate(const uint8_t *p, size_t n) {
+  buf none = { 0, 0 }; if (n < 6 || (p[0] & 15) != 8 || (p[0] << 8 | p[1]) % 31) return none; inf s; memset(&s, 0, sizeof s); s.p = p + 2; s.e = p + n; deflated(&s); if (s.bad) { free(s.o); return none; }
   uint32_t a = 1, b = 0; for (size_t i = 0; i < s.n; i++) { a = (a + s.o[i]) % 65521; b = (b + a) % 65521; } s.p -= s.k / 8; if (s.e - s.p < 4 || (b << 16 | a) != ((uint32_t)s.p[0] << 24 | s.p[1] << 16 | s.p[2] << 8 | s.p[3])) { free(s.o); return none; }
   buf r = { s.o, s.n }; return r; }
 

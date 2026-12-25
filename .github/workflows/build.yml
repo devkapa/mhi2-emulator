@@ -43,6 +43,11 @@ jobs:
           PYTHON=python EMUJAR=emu.jar NATIVE=native VERSION=${GITHUB_REF_NAME#v} sh app/build.sh out
       - name: test
         run: sh app/test.sh out
+      - name: update packages (made-up files, against 7-Zip)
+        if: runner.os != 'macOS'
+        run: |
+          export PYTHON=python Z7=7z; [ "$RUNNER_OS" = Windows ] && export CC=gcc SAN= LIBS="-lwinmm"
+          sh tools/unpacktest/run.sh unpacktest.tmp
       - name: pack
         run: |
           n=mhi2-emulator-${{ matrix.name }}; rm -rf out/build; cp LICENSE app/READ-ME-FIRST.txt out/

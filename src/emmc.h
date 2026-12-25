@@ -3,7 +3,7 @@
 #define SDB 0x78000600u
 #define SDIRQ 63
 #define PSTART 2048u
-static uint8_t *dsk,mbr[512],extcsd[512]; static uint64_t dsecs,nparts; static uint8_t sdr[0x200]; static uint32_t sdst; static int tbflush,sdlog;
+static uint8_t *dsk,mbr[512],extcsd[512]; static uint64_t dsecs,nparts; static uint8_t sdr[0x200]; static uint32_t sdst; static int tbflush,sdlog; static uint8_t *newpg; static uint32_t npl,nph; // memory pages a read has filled: their translated code is old
 static uint8_t pio[512*256]; static uint32_t piolen,piopos,piolba; static int piowr;
 #define R32(o) (*(uint32_t*)(sdr+(o)))
 #define R16(o) (*(uint16_t*)(sdr+(o)))
@@ -26,9 +26,9 @@ static void xfer(uint8_t*src,uint32_t lba,uint32_t bs,uint32_t n,int rd){ // mov
   uint32_t desc=R32(0x58),seg=R32(0),slen=left; int more=0;
   while(left){ if(mode>=2){ do{ uint32_t*d=(uint32_t*)(ram+(desc-RAMB)); if(desc<RAMB||desc-RAMB>ramsz){fprintf(stderr,"[bad ADMA %08x]\n",desc);return;} uint32_t a=d[0]; int act=a>>4&3; desc+=8; if(act==3){desc=d[1];continue;} if(act==2){seg=d[1];slen=a>>16;if(!slen)slen=65536;more=!(a&2);break;} if(a&2){more=0;slen=0;break;} }while(1); if(!slen)break; }
     while(slen&&left){ uint32_t o=pos&511,c=512-o; if(c>slen)c=slen; if(c>left)c=left; uint8_t*g=ram+(seg-RAMB); if(seg<RAMB||seg-RAMB+c>ramsz){fprintf(stderr,"[bad DMA %08x]\n",seg);return;}
-      uint8_t*s=src?src+(pos&~511u):rd?sec(lba+pos/512):wsec(lba+pos/512); if(rd)memcpy(g,s+o,c); else if(!src)memcpy(s+o,g,c); seg+=c;pos+=c;slen-=c;left-=c; }
+      uint8_t*s=src?src+(pos&~511u):rd?sec(lba+pos/512):wsec(lba+pos/512); if(rd){ if(memcmp(g,s+o,c)){ memcpy(g,s+o,c); uint32_t p=(seg-RAMB)>>12; if(!tbflush||p<npl)npl=p; if(!tbflush||p>nph)nph=p; newpg[p]=1; tbflush=1; } } else if(!src)memcpy(s+o,g,c); seg+=c;pos+=c;slen-=c;left-=c; }
     if(mode<2||!more)break; }
-  if(rd){tbflush=1;} R32(0)=seg; sdint(2); }
+  R32(0)=seg; sdint(2); }
 static void sdcmd(uint32_t cmd,uint32_t arg){ int ix=cmd>>8&63,data=cmd>>5&1; uint32_t bs=R16(4)&0xfff,n=(R16(0xc)&2)?R16(6):1; if(!(R16(0xc)&0x20))n=1; uint32_t st=0x900;
   if(sdlog>0){sdlog--;fprintf(stderr,"[mmc cmd%d arg %08x data %d bs %u n %u mode %x hc %x]\n",ix,arg,data,bs,n,R16(0xc),sdr[0x28]);}
   if((ix==8&&!data)||ix==55||ix==5||ix==41||ix==52){ sdint(1u<<16); return; }
