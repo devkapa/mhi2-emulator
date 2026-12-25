@@ -3,6 +3,7 @@
 // Container formats: 7zFormat.txt and lzma-specification.txt of the LZMA SDK (public domain), APPNOTE.TXT for zip. The code is our own.
 #include <setjmp.h>
 #ifdef _WIN32
+#include <direct.h>
 #define fseeko _fseeki64
 #define ftello _ftelli64
 #endif

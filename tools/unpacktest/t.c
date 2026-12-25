@@ -2,7 +2,6 @@
 #include "os.h"
 #ifdef _WIN32
 #include <io.h>
-#include <direct.h>
 #endif
 #include "prep.h"
 #include "unpack.h"
