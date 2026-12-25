@@ -149,7 +149,7 @@ class Bluetooth { constructor(link, o = {}) { this.l = link; this.log = o.log ||
   recents(l) { for (let i = 0; i < l.length; i++) this.tell(0x4171, { 1: { 0: Uint8Array.of(0, i), 1: l[i].number, 2: l[i].name, 6: Uint8Array.of(l[i].kind), 7: bytes(BigInt(Math.floor(Date.now() / 1000) - 3600 * (i + 1)), 8) }, 2: Uint8Array.of(0, l.length) }) }
   network(name, bars) { this.tell(0x4158, { 0: Uint8Array.of(bars), 1: Uint8Array.of(1), 2: Uint8Array.of(0), 4: name }) }
   close() { clearInterval(this.tm); this.l.close() }
-  static start(link, o = {}) { let b; const p = new Promise((ok, no) => { let tm = 0; const bad = t => { clearTimeout(tm); if (b) b.close(); no(Error(t)) }, more = () => { clearTimeout(tm); tm = setTimeout(() => bad("the car stopped answering over Bluetooth"), 12000) }; b = new Bluetooth(link, Object.assign({}, o, { on: (e, x) => { if (e === "bluetooth-closed") bad("Bluetooth ended"); else if (e === "start") { clearTimeout(tm); ok(x) } else more(); if (o.on) o.on(e, x) } })) }); return { bt: b, port: p } } }
+  static start(link, o = {}) { let b; const p = new Promise((ok, no) => { let tm = 0; const bad = t => { clearTimeout(tm); if (b) b.close(); no(Error(t)) }, more = () => { clearTimeout(tm); tm = setTimeout(() => bad("the car stopped answering over Bluetooth"), 1000 * (o.patience || 12)) }; b = new Bluetooth(link, Object.assign({}, o, { on: (e, x) => { if (e === "bluetooth-closed") bad("Bluetooth ended"); else if (e === "start") { clearTimeout(tm); ok(x) } else more(); if (o.on) o.on(e, x) } })) }); return { bt: b, port: p } } }
 
 return { Phone, Bluetooth, seal, unseal, plist, unplist, Real, cat, hex, unhex, sleep, N64 } })();
 if (typeof module !== "undefined") module.exports = Phone;
