@@ -1,7 +1,8 @@
 #!/bin/sh
 # Builds the program with the window: app/build.sh <output folder>
 # Needs a C compiler, Python 3, a JDK 8 (JDK=<folder>) and Unicorn 2.1 (UNICORN=<folder of the Python package>). CC=<compiler> for another one.
-# EMUJAR=<file> takes a finished emu.jar instead of building it (then no JDK is needed).
+# EMUJAR=<file> takes a finished emu.jar instead of building it (then no JDK is needed), NATIVE=<folder> the finished stand-in drivers of
+# guest/native/build.sh (else clang and ld.lld are needed: they are ARM code for the unit).
 set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd); out=${1:?output folder}; mkdir -p "$out/build"; b=$(CDPATH= cd -- "$out/build" && pwd); PY=${PYTHON:-python3}; CC=${CC:-cc}
 UC="${UNICORN:-$($PY -c 'import unicorn,os;print(os.path.dirname(unicorn.__file__))')}"
@@ -11,7 +12,7 @@ if [ -z "${EMUJAR:-}" ]; then
   "$J/bin/javac" $o -d "$b/cls/stubs" $(find guest/stubs -name '*.java'); "$J/bin/javac" $o -classpath "$b/cls/stubs" -d "$b/cls/emu" guest/emu/*.java
   (cd "$b/cls/emu" && "$J/bin/jar" cf0 "$b/emu.jar" .); EMUJAR="$b/emu.jar"
 fi
-cd "$here"; "$PY" tools/embed.py "$b/assets.h" page_html=app/page.html boot_sh=guest/boot.sh common_sh=guest/common.sh hmi_sh=guest/hmi.sh shell_sh=guest/shell.sh car_properties=car.properties emu_jar="$EMUJAR"
+cd "$here"; [ -n "${NATIVE:-}" ] || { NATIVE="$b/native"; sh guest/native/build.sh "$NATIVE"; }; "$PY" tools/embed.py "$b/assets.h" page_html=app/page.html phone_js=app/phone.js media_js=app/media.js carplay_js=app/carplay.js map_js=app/map.js cluster_js=app/cluster.js radio_sh=guest/radio.sh $(for n in netcard nvss_video nvaudio acpchip btradio; do echo "${n}_so=$NATIVE/lib$n.so"; done) boot_sh=guest/boot.sh common_sh=guest/common.sh hmi_sh=guest/hmi.sh shell_sh=guest/shell.sh car_properties=car.properties emu_jar="$EMUJAR"
 f="-O2 -Wall -Wno-unused -I$b -Isrc -I$UC/include"
 case "$($CC -dumpmachine)" in
  *darwin*|*apple*) # a double-clickable application; Unicorn is linked in

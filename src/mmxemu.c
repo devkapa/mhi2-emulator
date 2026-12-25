@@ -1,7 +1,7 @@
 // mmxemu: enough of a Tegra 3 around Unicorn's Cortex-A9 to boot the head unit's own QNX 6.5 image (one core).
 // Own code. Devices: GIC, A9 private and global timer, Tegra timers and microsecond counter, 16550-type UARTs, eMMC (emmc.h),
 // network over a serial port (net.h),
-// NOR flash (nor.h); every other register just remembers what was written. Needs no firmware to build and contains none.
+// NOR flash (nor.h), picture and sound out (av.h); every other register just remembers what was written. Needs no firmware to build and contains none.
 // With -DAPP this is the engine inside app.c: the console, the commands and the tape stay in memory.
 #include "os.h"
 #include <unicorn/unicorn.h>
@@ -24,6 +24,10 @@ static double now(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);retu
 static uint32_t rr(int r){uint32_t v=0;uc_reg_read(uc,r,&v);return v;} static void rw(int r,uint32_t v){uc_reg_write(uc,r,&v);}
 static uint32_t cp15(int crn,int o1,int crm,int o2){uc_arm_cp_reg r={15,0,0,crn,crm,o1,o2,0};uc_reg_read(uc,UC_ARM_REG_CP_REG,&r);return (uint32_t)r.val;}
 static void cp15w(int crn,int o1,int crm,int o2,uint32_t v){uc_arm_cp_reg r={15,0,0,crn,crm,o1,o2,v};uc_reg_write(uc,UC_ARM_REG_CP_REG,&r);}
+#include "av.h"
+#ifndef APP
+static void avmic(uint8_t*d,uint32_t rate,uint32_t ch,uint32_t n){static double ph;int16_t*o=(int16_t*)d;for(uint32_t i=0;i+1<n/2/ch*ch+1&&i<n/2;i+=ch){int16_t x=(int16_t)(8000*__builtin_sin(ph));ph+=6.283185*440/rate;for(uint32_t c=0;c<ch;c++)o[i+c]=x;}}
+#endif
 // ---- GIC
 static uint32_t raw[8],gen[8],soft[8],act[8]; static uint8_t prio[256]; static uint32_t gdc,gcc,pmr; static int run[32],nrun; static unsigned ack122;
 static void line(int n,int on){ if(on) raw[n>>5]|=1u<<(n&31); else raw[n>>5]&=~(1u<<(n&31)); }
@@ -54,17 +58,11 @@ static void timers(void){ gupd();  for(int i=0;i<4;i++)tupd(&T[i]); ptupd(); }
 typedef struct{uint32_t base;int irq;uint8_t ier,lcr,mcr,scr;int thri;uint8_t q[256];int h,t;}uart;
 #define NU 5
 #define CON 3
-#define NETU 0
 static const char*endw; static double endat; // -e <text>: stop soon after the console has printed it
 static uart U[]={{0x70006000,68},{0x70006040,69},{0x70006200,78},{0x70006300,122},{0x70006400,123}};
 static uart*uat(uint32_t a){for(int i=0;i<NU;i++)if(a>=U[i].base&&a<U[i].base+0x40)return&U[i];return 0;}
 static void uupd(uart*u){ line(u->irq,((u->ier&1)&&u->h!=u->t)||((u->ier&2)&&u->thri)); }
-#ifdef _WIN32
-static int neton; typedef struct{int x;}ring; static ring n_tx,n_rx; static int rput(ring*r,uint8_t c){return 1;} static int rget(ring*r){return -1;} // no network on Windows yet
-static int netfwd(const char*s){fprintf(stderr,"no network on Windows yet\n");return -1;} static void netstart(void){}
-#else
 #include "net.h"
-#endif
 #include "emmc.h"
 #include "nor.h"
 // ---- everything else: a register file that remembers writes
@@ -92,9 +90,10 @@ static void mwr(uc_engine*u_,uint64_t off,unsigned sz,uint64_t v64,void*ud){ uin
   if(a>=0x50040200&&a<0x50040220){uint64_t g=gcnt(); switch(a&0x1f){case 0:gset((g&~0xffffffffull)|v);break;case 4:gset((g&0xffffffffull)|(uint64_t)v<<32);break;case 8:gset(g);gct=v;break;case 0xc:gsts&=~v;break;case 0x10:gcmp=(gcmp&~0xffffffffull)|v;break;case 0x14:gcmp=(gcmp&0xffffffffull)|(uint64_t)v<<32;break;case 0x18:ginc=v;break;} gupd(); return;}
   if(a==0x50040600){ptl=v;ptat=v;ptst=now();return;} if(a==0x50040604){ptat=v;ptst=now();return;} if(a==0x50040608){ptat=ptcnt();ptst=now();ptc=v;ptupd();return;} if(a==0x5004060c){pts&=~v;ptupd();return;}
   for(int i=0;i<4;i++){if(a==T[i].base){T[i].ptv=v;T[i].start=now();tupd(&T[i]);return;} if(a==T[i].base+4){if(v>>30&1)T[i].raw=0;tupd(&T[i]);return;}}
-  if((u=uat(a))){switch(a-u->base){case 0:if(!(u->lcr&0x80)){if(u==&U[CON]){conout(v&255);if(endw){static int m;m=(v&255)==(uint8_t)endw[m]?m+1:(v&255)==(uint8_t)endw[0];if(!endw[m]){m=0;endat=now()+0.3;}}}else if(neton&&u==&U[NETU]&&!rput(&n_tx,v))fprintf(stderr,"[network: wire full]\n");u->thri=1;uupd(u);}break;case 4:if(!(u->lcr&0x80)){if((v&2)&&!(u->ier&2))u->thri=1;u->ier=v;uupd(u);}break;case 0xc:u->lcr=v;break;case 0x10:u->mcr=v;break;case 0x1c:u->scr=v;break;}return;}
+  if((u=uat(a))){switch(a-u->base){case 0:if(!(u->lcr&0x80)){if(u==&U[CON]){conout(v&255);if(endw){static int m;m=(v&255)==(uint8_t)endw[m]?m+1:(v&255)==(uint8_t)endw[0];if(!endw[m]){m=0;endat=now()+0.3;}}}u->thri=1;uupd(u);}break;case 4:if(!(u->lcr&0x80)){if((v&2)&&!(u->ier&2))u->thri=1;u->ier=v;uupd(u);}break;case 0xc:u->lcr=v;break;case 0x10:u->mcr=v;break;case 0x1c:u->scr=v;break;}return;}
   if(nor&&a>=NORB&&a<NORB+NORSZ){norwr(a-NORB,v,sz);return;}
   if(dsk&&a>=SDB&&a<SDB+0x200){sdwr(a-SDB,v,sz);return;}
+  if(a==DOOR){doorwr(v);return;} if(a==NBELL+84){nbell();return;}
   ent*e=reg(a); if(trace&&e->n<3){e->n++;fprintf(stderr,"[wr %08x=%x pc %08x]\n",a,v,rr(UC_ARM_REG_PC));}
   e->v=v;
   if(a>=0x60006000&&a<0x60007000){uint32_t o=a&0xfff; // clock enable / reset set+clear pairs
@@ -123,8 +122,10 @@ static void findfault(void){ // Unicorn has no public way to read a fault's addr
   cp15w(2,0,0,0,l1);cp15w(3,0,0,0,1);cp15w(1,0,0,0,cp15(1,0,0,0)|1); rw(UC_ARM_REG_R0,0x5abcddfc); rw(UC_ARM_REG_CPSR,0x1d3);
   probing=1; uc_emu_start(uc,RAMB,0xfffffff0,0,1); probing=0; if(!foff){fprintf(stderr,"no fault record found (exception %d)\n",exc);fatal(3);} exc=-1; }
 static void openuc(void){ CK(uc_open(UC_ARCH_ARM,UC_MODE_ARM,&uc)); CK(uc_ctl_set_cpu_model(uc,UC_CPU_ARM_CORTEX_A9)); CK(uc_mem_map_ptr(uc,RAMB,ramsz,UC_PROT_ALL,ram));
-  uint32_t b[]={0,0x20000000,0x40000000,0x60000000}; for(int i=0;i<4;i++)CK(uc_mmio_map(uc,b[i],0x20000000,mrd,(void*)(uintptr_t)b[i],mwr,(void*)(uintptr_t)b[i]));
+  uint32_t b[]={0,0x20000000,0x40000000,0x60000000}; if(!ncard){ncard=anon(NCSZ);ncardinit();} CK(uc_mem_map_ptr(uc,NCARD,NCSZ,UC_PROT_READ|UC_PROT_WRITE,ncard)); for(int i=0;i<4;i++)CK(uc_mmio_map(uc,b[i],i==3?NCARD-b[3]:0x20000000,mrd,(void*)(uintptr_t)b[i],mwr,(void*)(uintptr_t)b[i]));
   uc_hook h; CK(uc_hook_add(uc,&h,UC_HOOK_INTR,intr,0,1,0)); CK(uc_hook_add(uc,&h,UC_HOOK_BLOCK,blk,0,1,0)); CK(uc_hook_add(uc,&h,UC_HOOK_MEM_INVALID,badm,0,1,0)); }
+static const char*unitf,*cardout;
+static void keepall(void){ if(unitf&&dsk)unit_save(unitf,dsk,dsecs); if(cardout&&card)fprintf(stderr,"[card: %d files new or changed]\n",card_save(cardout)); }
 static void onterm(int s){endat=1e-9;}
 #ifdef APP
 #define main emulate
@@ -134,7 +135,8 @@ int main(int c,char**v){
 #ifndef APP
  signal(SIGTERM,onterm);
 #endif
- const char*img=0,*ldarg=0;int dump=0; for(int i=1;i<c;i++){if(!strcmp(v[i],"-t"))trace++;else if(!strcmp(v[i],"-s"))maxsec=atoi(v[++i]);else if(!strcmp(v[i],"-m"))ramsz=strtoul(v[++i],0,0)<<20;else if(!strcmp(v[i],"-e"))endw=v[++i];else if(!strcmp(v[i],"-n0")){neton=1;}else if(!strcmp(v[i],"-f")){neton=1;if(netfwd(v[++i]))return 2;}else if(!strcmp(v[i],"-d")){if(emmc_open(v[++i])){perror(v[i]);return 2;}}else if(!strcmp(v[i],"-o")){tapef=v[++i];tape=anon((size_t)TAPEN*512);}else if(!strcmp(v[i],"-T"))tape=anon((size_t)TAPEN*512);else if(!strcmp(v[i],"-b")){FILE*b=fopen(v[++i],"rb");if(!b)return 2;fseek(b,0,SEEK_END);long z=ftell(b);rewind(b);blobn=(z+511)/512+2048;blob=calloc(blobn,512);fread(blob,1,z,b);fclose(b);}else if(!strcmp(v[i],"-n")){char p[1024];snprintf(p,sizeof p,"%s",v[++i]);char*at=strrchr(p,'@');if(!at)return 2;*at=0;nor_load(p,strtoul(at+1,0,0));}else if(!strcmp(v[i],"-nl"))norlog=60;else if(!strcmp(v[i],"-p"))pctr=atof(v[++i]);else if(!strcmp(v[i],"-dl"))sdlog=200;else if(!strcmp(v[i],"-l"))ldarg=v[++i];else img=v[i];}
+ const char*img=0,*ldarg=0,*disk=0;int dump=0; for(int i=1;i<c;i++){if(!strcmp(v[i],"-t"))trace++;else if(!strcmp(v[i],"-s"))maxsec=atoi(v[++i]);else if(!strcmp(v[i],"-m"))ramsz=strtoul(v[++i],0,0)<<20;else if(!strcmp(v[i],"-e"))endw=v[++i];else if(!strcmp(v[i],"-n0")){neton=1;}else if(!strcmp(v[i],"-f")){neton=1;if(netfwd(v[++i]))return 2;}else if(!strcmp(v[i],"-d")){disk=v[++i];}else if(!strcmp(v[i],"-c")){if(card_make(v[++i])){fprintf(stderr,"cannot make a card from %s\n",v[i]);return 2;}}else if(!strcmp(v[i],"-C"))cardout=v[++i];else if(!strcmp(v[i],"-w"))unitf=v[++i];else if(!strcmp(v[i],"-o")){tapef=v[++i];tape=anon((size_t)TAPEN*512);}else if(!strcmp(v[i],"-v")){avf=fopen(v[++i],"wb");if(!avf)return 2;}else if(!strcmp(v[i],"-T"))tape=anon((size_t)TAPEN*512);else if(!strcmp(v[i],"-b")){FILE*b=fopen(v[++i],"rb");if(!b)return 2;fseek(b,0,SEEK_END);long z=ftell(b);rewind(b);blobn=(z+511)/512+2048;blob=calloc(blobn,512);fread(blob,1,z,b);fclose(b);}else if(!strcmp(v[i],"-n")){char p[1024];snprintf(p,sizeof p,"%s",v[++i]);char*at=strrchr(p,'@');if(!at)return 2;*at=0;nor_load(p,strtoul(at+1,0,0));}else if(!strcmp(v[i],"-nl"))norlog=60;else if(!strcmp(v[i],"-p"))pctr=atof(v[++i]);else if(!strcmp(v[i],"-dl"))sdlog=200;else if(!strcmp(v[i],"-l"))ldarg=v[++i];else img=v[i];}
+  if(disk&&emmc_open(disk)){perror(disk);return 2;} if(disk&&unitf&&unit_load(unitf,dsk,dsecs))fprintf(stderr,"[%s belongs to another firmware: ignored]\n",unitf);
   ram=anon(ramsz);if(!ram){fprintf(stderr,"not enough memory for the unit's %u MB\n",ramsz>>20);return 2;}H=calloc(HN,sizeof*H); openuc(); findfault(); uc_context_free(cpuctx); cpuctx=0; uc_close(uc); memset(ram,0,0x110000); openuc();
   FILE*f=fopen(img,"rb");if(!f)return 2;size_t n=fread(ram+0xa00800,1,ramsz-0xa00800,f);fclose(f);
   
@@ -157,12 +159,12 @@ int main(int c,char**v){
     if(tbflush){tbflush=0;uc_ctl_flush_tb(uc);}
     timers(); {uart*u=&U[CON];static double lt;if((u->ier&2)&&!u->thri&&now()-lt>0.002){lt=now();u->thri=1;uupd(u);}} if(pctr&&now()-t0>pctr){static int k;if(k++<40)fprintf(stderr,"[pc %08x cpsr %08x lr %08x exc %d pend %d nrun %d top %d]\n",rr(UC_ARM_REG_PC),rr(UC_ARM_REG_CPSR),rr(UC_ARM_REG_LR),exc,pend(),nrun,nrun?run[nrun-1]:-1);}
     int ch; if(((U[CON].t+1)&255)!=U[CON].h&&(ch=conin())>=0){U[CON].q[U[CON].t]=ch=='\n'?'\r':ch;U[CON].t=(U[CON].t+1)&255;uupd(&U[CON]);}
-    if(neton){uart*u=&U[NETU];int k,any=0;while(((u->t+1)&255)!=u->h&&(k=rget(&n_rx))>=0){u->q[u->t]=k;u->t=(u->t+1)&255;any=1;}if(any)uupd(u);}
+    if(neton&&ncardin())soft[NIRQ>>5]|=1u<<(NIRQ&31);
     irqw=pend()>=0; if(irqw&&!(rr(UC_ARM_REG_CPSR)&0x80)){deliver(5);irqw=0;}
     else if(!irqw&&exc<0&&blocks-b0<8){idle++;nap(100);} }
   fprintf(stderr,"\n[%.1f s, %llu blocks, idle %ld, pc %08x cpsr %08x lr %08x; undef %u svc %u pabt %u dabt %u smc %u; pend %d]\n",now()-t0,(unsigned long long)blocks,idle,rr(UC_ARM_REG_PC),rr(UC_ARM_REG_CPSR),rr(UC_ARM_REG_LR),excn[1],excn[2],excn[3],excn[4],excn[13],pend());
   fprintf(stderr,"[gic pmr %x prio122 %x prio27 %x prio63 %x gdc %x gcc %x nrun %d raw %08x %08x %08x %08x gen %08x %08x %08x %08x act %08x %08x %08x %08x acks122 %u]\n",pmr,prio[122],prio[27],prio[63],gdc,gcc,nrun,raw[0],raw[1],raw[2],raw[3],gen[0],gen[1],gen[2],gen[3],act[0],act[1],act[2],act[3],ack122);
   fprintf(stderr,"[console ier %x lcr %x mcr %x thri %d raw %d enabled %d active %d]\n",U[CON].ier,U[CON].lcr,U[CON].mcr,U[CON].thri,raw[3]>>26&1,gen[3]>>26&1,act[3]>>26&1);
-  if(getenv("DUMP")&&(f=fopen(getenv("DUMP"),"wb")))fwrite(ram,1,ramsz,f); tape_save(); return 0; }
+  if(getenv("DUMP")&&(f=fopen(getenv("DUMP"),"wb")))fwrite(ram,1,ramsz,f); tape_save(); keepall(); return 0; }
 #undef main
 

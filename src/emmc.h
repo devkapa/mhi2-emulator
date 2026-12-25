@@ -1,3 +1,4 @@
+#include "card.h"
 // ---- eMMC behind a standard SD host controller. The disk is a partition table plus the unit's app image, mapped copy-on-write: writes stay in memory.
 #define SDB 0x78000600u
 #define SDIRQ 63
@@ -13,8 +14,9 @@ static uint8_t*tape; static uint32_t tape0; static const char*tapef; // extra ra
 #define TAPEN 0x80000u
 static void tape_save(void){ if(!tape||!tapef)return; size_t n=(size_t)TAPEN*512; while(n&&!tape[n-1])n--; FILE*f=fopen(tapef,"wb"); if(!f){perror(tapef);return;} fwrite(tape,1,n+8<(size_t)TAPEN*512?n+8:n,f); fclose(f); fprintf(stderr,"[tape %zu bytes]\n",n); }
 static int emmc_open(const char*f){ uint64_t size; dsk=mapcow(f,&size); if(!dsk)return -1;
-  dsecs=size/512; part(0,177,PSTART,(uint32_t)dsecs); uint32_t t=PSTART+(uint32_t)dsecs+8192; if(blob){blob0=PSTART+(uint32_t)dsecs+2048;part(1,200,blob0,blobn);t=blob0+blobn+8192;} if(tape){tape0=t-6144;part(2,201,tape0,TAPEN);t=tape0+TAPEN+8192;} memcpy(extcsd+212,&t,4); extcsd[192]=5;extcsd[194]=2;extcsd[196]=3;extcsd[504]=1;extcsd[221]=1;extcsd[224]=1;extcsd[226]=1; return 0; }
-static uint8_t*sec(uint32_t l){ if(l==0)return mbr; if(l>=PSTART&&l-PSTART<dsecs)return dsk+(uint64_t)(l-PSTART)*512; if(blob&&l>=blob0&&l-blob0<blobn)return blob+(uint64_t)(l-blob0)*512; if(tape&&l>=tape0&&l-tape0<TAPEN)return tape+(uint64_t)(l-tape0)*512; memset(zsec,0,512); return zsec; }
+  dsecs=size/512; part(0,177,PSTART,(uint32_t)dsecs); uint32_t t=PSTART+(uint32_t)dsecs+8192; if(blob){blob0=PSTART+(uint32_t)dsecs+2048;part(1,200,blob0,blobn);t=blob0+blobn+8192;} if(tape){tape0=t-6144;part(2,201,tape0,TAPEN);t=tape0+TAPEN+8192;} if(card){card0=t-6144;part(3,12,card0,cardn);t=card0+cardn+8192;} memcpy(extcsd+212,&t,4); extcsd[192]=5;extcsd[194]=2;extcsd[196]=3;extcsd[504]=1;extcsd[221]=1;extcsd[224]=1;extcsd[226]=1; return 0; }
+static uint8_t*sec(uint32_t l){ if(l==0)return mbr; if(l>=PSTART&&l-PSTART<dsecs)return dsk+(uint64_t)(l-PSTART)*512; if(blob&&l>=blob0&&l-blob0<blobn)return blob+(uint64_t)(l-blob0)*512; if(tape&&l>=tape0&&l-tape0<TAPEN)return tape+(uint64_t)(l-tape0)*512; if(card&&l>=card0&&l-card0<cardn)return card+(uint64_t)(l-card0)*512; memset(zsec,0,512); return zsec; }
+static uint8_t*wsec(uint32_t l){ if(l>=PSTART&&l-PSTART<dsecs)unit_wrote(l-PSTART); return sec(l); }
 static void sdline(void){ uint32_t s=sdst; if(s>>16)s|=0x8000; line(SDIRQ,(s&R32(0x38))!=0); }
 static void sdint(uint32_t b){ sdst|=b&R32(0x34); sdline(); }
 static void xfer(uint8_t*src,uint32_t lba,uint32_t bs,uint32_t n,int rd){ // move n blocks by whichever DMA method the driver set up
@@ -24,7 +26,7 @@ static void xfer(uint8_t*src,uint32_t lba,uint32_t bs,uint32_t n,int rd){ // mov
   uint32_t desc=R32(0x58),seg=R32(0),slen=left; int more=0;
   while(left){ if(mode>=2){ do{ uint32_t*d=(uint32_t*)(ram+(desc-RAMB)); if(desc<RAMB||desc-RAMB>ramsz){fprintf(stderr,"[bad ADMA %08x]\n",desc);return;} uint32_t a=d[0]; int act=a>>4&3; desc+=8; if(act==3){desc=d[1];continue;} if(act==2){seg=d[1];slen=a>>16;if(!slen)slen=65536;more=!(a&2);break;} if(a&2){more=0;slen=0;break;} }while(1); if(!slen)break; }
     while(slen&&left){ uint32_t o=pos&511,c=512-o; if(c>slen)c=slen; if(c>left)c=left; uint8_t*g=ram+(seg-RAMB); if(seg<RAMB||seg-RAMB+c>ramsz){fprintf(stderr,"[bad DMA %08x]\n",seg);return;}
-      uint8_t*s=src?src+(pos&~511u):sec(lba+pos/512); if(rd)memcpy(g,s+o,c); else if(!src)memcpy(s+o,g,c); seg+=c;pos+=c;slen-=c;left-=c; }
+      uint8_t*s=src?src+(pos&~511u):rd?sec(lba+pos/512):wsec(lba+pos/512); if(rd)memcpy(g,s+o,c); else if(!src)memcpy(s+o,g,c); seg+=c;pos+=c;slen-=c;left-=c; }
     if(mode<2||!more)break; }
   if(rd){tbflush=1;} R32(0)=seg; sdint(2); }
 static void sdcmd(uint32_t cmd,uint32_t arg){ int ix=cmd>>8&63,data=cmd>>5&1; uint32_t bs=R16(4)&0xfff,n=(R16(0xc)&2)?R16(6):1; if(!(R16(0xc)&0x20))n=1; uint32_t st=0x900;
@@ -45,7 +47,7 @@ static uint32_t sdrd(uint32_t o,unsigned sz){ uint32_t w=o&~3u,v;
     default: v=R32(w); if(w==0x2c&&(v&1))v|=2; }
   v>>=(o&3)*8; return sz==1?v&255:sz==2?v&0xffff:v; }
 static void sdwr(uint32_t o,uint32_t v,unsigned sz){
-  if((o&~3u)==0x20){ if(piopos<piolen&&piowr){memcpy(pio+piopos,&v,4);piopos+=4;if(piopos>=piolen){for(uint32_t i=0;i<piolen;i+=512)memcpy(sec(piolba+i/512),pio+i,512);sdint(2);}} return; }
+  if((o&~3u)==0x20){ if(piopos<piolen&&piowr){memcpy(pio+piopos,&v,4);piopos+=4;if(piopos>=piolen){for(uint32_t i=0;i<piolen;i+=512)memcpy(wsec(piolba+i/512),pio+i,512);sdint(2);}} return; }
   if((o&~3u)==0x30){ sdst&=~(v<<((o&3)*8)); sdline(); return; }
   if(o>=0x1fc)return; memcpy(sdr+o,&v,sz);
   if(o<=0x2f&&o+sz>0x2f){ uint8_t r=sdr[0x2f]; if(r&1){memset(sdr,0,sizeof sdr);} if(r)sdst=0,piolen=piopos=0; sdr[0x2f]=0; }

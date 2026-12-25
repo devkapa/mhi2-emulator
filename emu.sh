@@ -3,20 +3,23 @@
 #   emu.sh prepare | shell | run <script.sh> | java <class> [args] | loadall | hmi [seconds]
 # Settings (environment): FW=<unpacked firmware, the folder that holds app, efs-sys, mifs-stage1, mifs-stage2>, EMU_DIR=<work folder>,
 #   UNICORN=<folder of the Python package unicorn 2.1>, JDK=<a JDK 8>, JAR=<a jar put in front of the HMI>, CLASSES=<jar for "java">,
+#   RADIO=1 (Bluetooth, Wi-Fi access point, firewall and card also for "run" and "shell"),
 #   PLAY=<driver script>, CAR=<car.properties>, BEFORE=<unit shell script run before the HMI>, SHOW="<unit files printed at the end>",
 #   NET=<tcp:mac port:unit port,udp:...> (network to the Mac; ports of the unit opened on 127.0.0.1; NET=up for none),
-#   FILES="<unit path>=<file> ..." (more files for the unit), EVERY=<save each n-th picture, default 1>, SECS=<time limit for shell/java/loadall>
+#   AV=<file for the picture and sound of the unit's programs>, OUT=<file that gets what a "run" script writes to /dev/mnand0t201>,
+#   CARD=<folder to put into the unit as an SD card>, CARDOUT=<folder for what the unit writes to it>, UNIT=<file that keeps the unit's storage
+#   between runs>, FILES="<unit path>=<file> ..." (more files for the unit), EVERY=<save each n-th picture, default 1>, SECS=<time limit for shell/java/loadall>
 set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd); T="${EMU_DIR:-$here/work}"; FW="${FW:-$here/firmware}"; mode=${1:-help}; [ $# -gt 0 ] && shift
 die() { echo "$*" >&2; exit 1; }
 img() { set -- "$FW/$1"/*/default/"$2"; [ -f "$1" ] || die "missing $1 (set FW)"; echo "$1"; }
-case $mode in prepare|shell|run|java|loadall|hmi) ;; *) sed -n '2,9p' "$here/emu.sh"; exit 2;; esac
+case $mode in prepare|shell|run|java|loadall|hmi) ;; *) sed -n '2,12p' "$here/emu.sh"; exit 2;; esac
 UC="${UNICORN:-$(python3 -c 'import unicorn,os;print(os.path.dirname(unicorn.__file__))' 2>/dev/null || true)}"
 [ -f "$UC/lib/libunicorn.2.dylib" ] || die "need Unicorn 2.1 (Python package 'unicorn'): set UNICORN=<its folder>"
 app=$(img app app.img); efs=$(img efs-sys efs-system.img); s1=$(img mifs-stage1 mifs-stage1.img); s2=$(img mifs-stage2 mifs-stage2.img)
 mkdir -p "$T"
 newer() { t=$1; shift; [ -f "$t" ] || return 0; for f in "$@"; do [ "$f" -nt "$t" ] && return 0; done; return 1; }
-newer "$T/mmxemu" "$here/src/mmxemu.c" "$here/src/emmc.h" "$here/src/nor.h" "$here/src/net.h" "$here/src/os.h" &&
+newer "$T/mmxemu" "$here/src/mmxemu.c" "$here/src/emmc.h" "$here/src/nor.h" "$here/src/net.h" "$here/src/av.h" "$here/src/card.h" "$here/src/os.h" &&
   cc -O2 -Wall -Wno-unused -I"$UC/include" "$here/src/mmxemu.c" -o "$T/mmxemu" "$UC/lib/libunicorn.2.dylib" -Wl,-rpath,"$UC/lib"
 newer "$T/glreplay" "$here/src/glreplay.c" && cc -O2 -Wall "$here/src/glreplay.c" -o "$T/glreplay" -framework OpenGL -lz
 if [ "$mode" = prepare ] || newer "$T/boot.ifs" "$s1" "$s2" "$here/guest/boot.sh"; then
@@ -33,6 +36,8 @@ if [ "$mode" != shell ] && [ "$mode" != run ] && newer "$T/emu.jar" "$here"/gues
   (cd "$T/cls/emu" && "$J/bin/jar" cf0 "$T/emu.jar" .)
 fi
 [ "$mode" = prepare ] && exit 0
+nat=${NATIVE:-$T/native} # the stand-ins for the network card, video and sound drivers
+[ -n "${NATIVE:-}" ] || ! newer "$nat/libnetcard.so" "$here"/guest/native/* || sh "$here/guest/native/build.sh" "$nat"
 sec=${SECS:-55}; g=$mode; { echo "NET=${NET:-}"; cat "$here/guest/common.sh"; } > "$T/unit-$mode.sh"
 [ "$mode" = shell ] || [ "$mode" = run ] || set -- "$@" -- "/dev/shmem/emu.jar=$T/emu.jar"
 [ -z "${JAR:-}" ] || set -- "$@" "/dev/shmem/ct.jar=$JAR"
@@ -49,12 +54,17 @@ case $mode in
    [ -z "${PLAY:-}" ] || set -- "$@" "/dev/shmem/car.play=$PLAY"
    [ -z "${BEFORE:-}" ] || set -- "$@" "/dev/shmem/before.sh=$BEFORE";;
 esac
+for f in "$nat"/*.so; do set -- "$@" "/dev/shmem/${f##*/}=$f"; done
 for f in ${FILES:-}; do set -- "$@" "$f"; done
-shift; if [ "$mode" = run ]; then cat "$r"; else cat "$here/guest/$g.sh"; fi >> "$T/unit-$mode.sh"; python3 -I "$here/tools/mkblob.py" "$T/$mode.blob" "$T/unit-$mode.sh" "$@"
+shift; if [ "$mode" = run ]; then cat "$r"; else cat "$here/guest/$g.sh"; fi > "$T/tail.sh"; { [ "$mode" != hmi ] && [ -z "${RADIO:-}" ] || { echo C=/dev/shmem; cat "$here/guest/radio.sh"; }; cat "$T/tail.sh"; } >> "$T/unit-$mode.sh"; python3 -I "$here/tools/mkblob.py" "$T/$mode.blob" "$T/unit-$mode.sh" "$@"
 set -- -s "$sec" -n "$efs@0x1000000" -b "$T/$mode.blob" -d "$app" -l "$T/stage2.ifs@0x92000000" "$T/boot.ifs"
 [ "$mode" = shell ] || [ "$mode" = hmi ] || set -- -e "EMU done" "$@"
+[ -z "${CARD:-}" ] || set -- -c "$CARD" -C "${CARDOUT:-$T/card}" "$@"
+[ -z "${UNIT:-}" ] || set -- -w "$UNIT" "$@"
+[ -z "${AV:-}" ] || set -- -v "$AV" "$@"
+[ "$mode" != run ] || [ -z "${OUT:-}" ] || set -- -o "$OUT" "$@"
 [ -z "${NET:-}" ] || { for f in $(echo "$NET" | tr , " "); do [ "$f" = up ] || set -- -f "$f" "$@"; done; set -- -n0 "$@"; }
-[ "$mode" = hmi ] || exec "$T/mmxemu" "$@"
+[ "$mode" = hmi ] || exec "${ENGINE:-$T/mmxemu}" "$@"
 echo "running the HMI for $sec seconds; its messages go to $T/hmi.txt"
 "$T/mmxemu" -o "$T/hmi.tape" "$@" < /dev/null > "$T/hmi.txt" 2> "$T/hmi.err" || die "stopped, see $T/hmi.err"
 if [ -n "${MEMORY:-}" ]; then   # the newest value of each key, for the next run

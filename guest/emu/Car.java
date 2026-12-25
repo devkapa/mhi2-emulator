@@ -87,7 +87,7 @@ public final class Car implements BundleActivator, ServiceAdmin, Runnable {
         else if ("release".equals(w)) gesture(3, xy);
         else if ("lift".equals(w)) { gesture(1, xy + ",1"); gesture(3, xy); }   // after "press" at the same place: a tap
         else if ("drag".equals(w)) gesture(5, xy);
-        else if ("key".equals(w)) { if (r.indexOf(' ') > 0) key(xy); else { key(xy + ",1"); Thread.sleep(150); key(xy + ",0"); } }
+        else if ("key".equals(w)) { if (r.indexOf(' ') > 0) key(xy); else { key(xy + ",1"); key(xy + ",0");   /* one after the other at once: on a busy computer a pause could count as holding the button */ } }
         else if ("value".equals(w)) {   // values of the HMI's own model, by number (i for a whole number, b for true/false)
             Object m = Class.forName("de.vw.mib.hmi.internal.ServiceManagerCommon").getField("modelDatapool").get(null);
             Class i = Class.forName("de.vw.mib.datapool.ModelDatapool"); String[] q = split(xy); String o = "";
@@ -109,7 +109,20 @@ public final class Car implements BundleActivator, ServiceAdmin, Runnable {
     /** The panel counts coarser than the picture; the HMI multiplies by these two properties. Scripts give picture positions. */
     private static String panel(String v, String prop) { String f = System.getProperty("de.vw.mib.asl.keypanel.touch." + prop); return f == null ? v : String.valueOf(Math.round(Float.parseFloat(v) / Float.parseFloat(f))); }
     private void gesture(int g, String xy) throws Exception { String[] q = split(xy); q[0] = panel(q[0], "scaleX"); q[1] = panel(q[1], "scaleY"); xy = q[0]; for (int k = 1; k < q.length; k++) xy = xy + "," + q[k]; StringBuffer b = new StringBuffer(xy); for (int k = split(xy).length; k < 4; k++) b.append(",0"); act("DSIKeyPanel.updateGesture2 13," + g + ",0,false," + b + ",0,1"); }
+    /** The HMI counts a button as held after 1.9 s. Building a page keeps this slower computer busy for up to 3 s, so a short press could become a long one
+     *  (Menu: the service mode). Hold times from 1.5 s are three times as long here; "hold=1" in car.properties gives the unit's own. */
+    private boolean slow;
+    private void slowHold() {
+        if (slow) return; slow = true; int f = Integer.parseInt(values.getProperty("hold", "3")); if (f <= 1) return;
+        try {
+            Object u = Class.forName("de.vw.mib.asl.internal.system.util.SystemKeyUtil").getMethod("getInstance", new Class[0]).invoke(null, new Object[0]);
+            Field a = u.getClass().getDeclaredField("longpressTimes"); a.setAccessible(true); Object m = a.get(u); Class c = m.getClass(); Class i = Integer.TYPE;
+            int[] k = (int[]) c.getMethod("keysToArray", new Class[0]).invoke(m, new Object[0]);
+            for (int n = 0; n < k.length; n++) { int t = ((Integer) c.getMethod("get", new Class[] { i }).invoke(m, new Object[] { new Integer(k[n]) })).intValue(); if (t >= 1500 && t < 5000) c.getMethod("put", new Class[] { i, i }).invoke(m, new Object[] { new Integer(k[n]), new Integer(t * f) }); }
+        } catch (Throwable t) { say("hold times stay the unit's: " + t); }
+    }
     private void key(String k) throws Exception {   // 13 = the buttons at the screen, 4 = the steering wheel ("key 53@4")
+        slowHold();
         String[] p = split(k); int a = p[0].indexOf('@'); String b = values.getProperty("keyboard", "13"); if (a > 0) { b = p[0].substring(a + 1); p[0] = p[0].substring(0, a); }
         act("DSIKeyPanel.updateKey2 " + b + "," + p[0] + "," + p[1] + ",0,1");
     }
@@ -143,6 +156,18 @@ public final class Car implements BundleActivator, ServiceAdmin, Runnable {
 
     // ---- one worker thread, as on the unit replies never come from inside the call
     void post(Runnable r) { synchronized (queue) { queue.add(r); queue.notify(); } }
+
+    // the car's parts need seconds to start; answered at once, the HMI's cluster part would start before the HMI's own data store exists
+    private volatile boolean up; private final List early = new ArrayList();
+    void whenUp(Runnable r) {
+        synchronized (early) { if (!up) { early.add(r); if (early.size() == 1) { Thread t = new Thread("emu-start") { public void run() {
+            long t0 = System.currentTimeMillis();
+            while (ctx.getServiceReference("de.vw.mib.datapool.ASLDatapool") == null && System.currentTimeMillis() - t0 < 90000) try { Thread.sleep(200); } catch (InterruptedException e) { return; }
+            say("the car's parts are up after " + (System.currentTimeMillis() - t0) / 1000 + " s");
+            synchronized (early) { up = true; for (int k = 0; k < early.size(); k++) post((Runnable) early.get(k)); early.clear(); }
+        } }; t.setDaemon(true); t.start(); } return; } }
+        post(r);
+    }
 
     public void run() {
         for (;;) {
@@ -178,7 +203,7 @@ public final class Car implements BundleActivator, ServiceAdmin, Runnable {
                 Object[] ids = w == null ? attrs.keySet().toArray() : w instanceof int[] ? box((int[]) w) : new Object[] { w };
                 for (int k = 0; k < ids.length; k++) {
                     final Method u = (Method) attrs.get(ids[k]);
-                    if (u != null) { synchronized (subs) { List s = (List) subs.get(u); if (s == null) subs.put(u, s = new ArrayList()); if (!s.contains(l)) s.add(l); } post(new Runnable() { public void run() { tell(l, u, null); } }); }
+                    if (u != null) { synchronized (subs) { List s = (List) subs.get(u); if (s == null) subs.put(u, s = new ArrayList()); if (!s.contains(l)) s.add(l); } Runnable r = new Runnable() { public void run() { tell(l, u, null); } }; if (u.getName().startsWith("updateDomainStatus")) whenUp(r); else post(r); }
                 }
             } else if (!"clearNotification".equals(n)) request(n, a == null ? new Object[0] : a);
             return deflt(m.getReturnType(), null);
@@ -199,6 +224,10 @@ public final class Car implements BundleActivator, ServiceAdmin, Runnable {
             if (r != null) post(new Runnable() { public void run() { reply(r, a); } });
         }
 
+        // a domain's state: 2 audible, 4 operable, 8 fully operable (the HMI wants exactly what it asked for), higher bits for its parts, which stay started
+        private final HashMap ups = new HashMap();
+        private int up(String n, int add) { synchronized (ups) { Integer v = (Integer) ups.get(n); int s = v == null && add == 0 ? 8 : (v == null ? 0 : v.intValue() & ~127) | (add == 0 ? v.intValue() & 127 : add); ups.put(n, new Integer(s)); return s; } }
+
         // the unit has no table from domain number to its update method, the names differ only in underscores
         private void domain(final int id, final Object state) {
             Field[] f = ifc.getFields();
@@ -209,7 +238,7 @@ public final class Car implements BundleActivator, ServiceAdmin, Runnable {
                 for (int q = 0; q < n.length(); q++) if (n.charAt(q) != '_') b.append(n.charAt(q));
                 String want = b.toString(); if (want.endsWith("POST")) want += "Startup";
                 final Method u = method(want);
-                if (u != null) post(new Runnable() { public void run() { all(u, new Object[] { state, new Integer(1) }); } });
+                if (u != null) { final int now = up(u.getName(), ((Integer) state).intValue()); whenUp(new Runnable() { public void run() { all(u, new Object[] { new Integer(now), new Integer(1) }); } }); }
                 else say("domain " + n + "?");
                 return;
             } catch (IllegalAccessException e) { }
@@ -250,6 +279,8 @@ public final class Car implements BundleActivator, ServiceAdmin, Runnable {
             post(new Runnable() { public void run() { all(r, o); } });
         }
 
+        void bytes(String n, int a, int b, int c, byte[] d) { final Method r = method(n); final Object[] o = { new Integer(a), new Integer(b), new Integer(c), d }; if (r != null) post(new Runnable() { public void run() { all(r, o); } }); }
+
         /** Tells everyone an attribute's present value. */
         void now(String n) {
             final Method u = method(n); if (u == null) return;
@@ -288,6 +319,7 @@ public final class Car implements BundleActivator, ServiceAdmin, Runnable {
                 String v = values.getProperty(simple(ifc.getName()) + "." + u.getName());
                 if (v == null) v = values.getProperty(simple(ifc.getName()) + ".*");
                 if ("off".equals(v)) return;
+                if (v == null && u.getName().startsWith("updateDomainStatus")) v = up(u.getName(), 0) + ",1";
                 String mine = values.getProperty(simple(ifc.getName()) + "." + u.getName()) == null ? dev.first(simple(ifc.getName()), inst, u.getName()) : null; if ("off".equals(mine)) return; if (mine != null) v = mine;
                 String[] p = v == null ? new String[0] : split(v);
                 o = new Object[t.length];

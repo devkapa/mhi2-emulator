@@ -9,6 +9,8 @@ B=$C/emu.jar; [ -s $C/ct.jar ] && B=$C/ct.jar:$B
 export PRE="-Xbootclasspath/p:$B" E # after the unit's own options: the last -D counts
 sed -e 's#^\$J9 .*#$J9 $PRE $VMOPTIONS $E $BOOTCLASSPATH -jxe $HMI_JXE#' /mnt/app/eso/hmi/lsd/lsd.sh > $C/lsd.sh
 [ -s $C/before.sh ] && ksh $C/before.sh
+# commands from the window: written to emu.run, their output goes to the messages
+( while [ -n "${LIVE:-}" ]; do if [ -f $C/emu.run ]; then sleep 1; cat $C/emu.run > $C/emu.now; rm -f $C/emu.run; echo "[run] started"; ksh $C/emu.now 2>&1; echo "[run] ended"; fi; sleep 1; done ) &
 cd /mnt/app/eso; ksh $C/lsd.sh &
 while [ -n "${LIVE:-}" ]; do sleep 1000; done
 sleep $((SECONDS_TO_RUN-25)); for f in $SHOW; do echo "## $f"; cat $f; done
