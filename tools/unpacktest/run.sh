@@ -24,7 +24,7 @@ bad=0; for f in def.7z ultra.7z lzma.7z lc8.7z lp3.7z nosolid.7z store.7z plainh
   rm -rf o; r=$(./t "pk/$f" o 2>err || true); for x in app/app.img efs-sys/efs-system.img mifs-stage1/mifs-stage1.img mifs-stage2/mifs-stage2.img; do cmp -s "o/${x%/*}/0/default/${x#*/}" "tree/MHI2_X/MMX2/${x%/*}/50/default/${x#*/}" || r="$r, $x differs"; done
   echo "$f: $r"; [ "$r" = ok ] || { bad=1; head -5 err; }; done
 no() { r=$(./t "$1" o 2>err || true); case "$r" in no:*"$2"*) echo "$1: refused, $2";; *) echo "$1: WRONG: $r"; head -5 err; bad=1;; esac; }
-no pk/pw.7z password; no pk/pwh.7z password; no pk/pw.zip password; no pk/ppmd.7z "not know"; no pk/lz.zip "not know"; no pk/part.7z "has no app"; no t "not a .7z"; no /nowhere "cannot read"
+no pk/pw.7z password; no pk/pwh.7z password; no pk/pw.zip password; no pk/ppmd.7z "not know"; no pk/lz.zip "not know"; no pk/part.7z "has no app"; no tree/MHI2_X/metainfo2.txt "not a .7z"; no /nowhere "cannot read"
 rm pk/parts.7z.003; no pk/parts.7z.001 damaged
 # cut off and changed packages: never a crash, never a wrong image called good
 ${PYTHON:-python3} - <<'P' || bad=1
