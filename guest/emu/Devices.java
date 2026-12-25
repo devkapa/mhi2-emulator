@@ -42,7 +42,7 @@ final class Devices {
     private int active() { return over.isEmpty() ? ent : ((Integer) over.get(over.size() - 1)).intValue(); }
     private int volume(int c) { Integer v = (Integer) vol.get(new Integer(c)); return v == null ? 12 : v.intValue(); }
     private static int num(Object[] a, int k) { return a.length > k && a[k] instanceof Number ? ((Number) a[k]).intValue() : 0; }
-    private void heard() { StringBuffer b = new StringBuffer(); b.append("sound ").append(active()).append(' ').append(ent).append(' ').append(volume(active() == 8 ? ent : active())).append(' ').append(over.contains(new Integer(8)) || over.contains(new Integer(3)) ? 1 : 0).append(' ').append(tuned).append(' ').append(index(tuned) >= 0 ? 1 : 0).append(' ').append(track).append(' ').append(playing); String t = b.toString(); if (!t.equals(told)) Car.say(told = t); }
+    private void heard() { StringBuffer b = new StringBuffer(); b.append("sound ").append(active()).append(' ').append(ent).append(' ').append(volume(active() == 8 ? ent : active())).append(' ').append(over.contains(new Integer(8)) || over.contains(new Integer(3)) ? 1 : 0).append(' ').append(tuned).append(' ').append(index(tuned) >= 0 ? 1 : 0).append(' ').append(track).append(' ').append(playing).append(' ').append(playing == 0 ? 0 : at); String t = b.toString(); if (!t.equals(told)) Car.say(told = t); }
     private void route(Car.Service v) { v.now("updateActiveConnection"); v.now("updateActiveEntertainmentConnection"); heard(); }
     private void loud(int c, int n) { n = n < 0 ? 0 : n > 30 ? 30 : n; vol.put(new Integer(c), new Integer(n)); Car.Service s = car.live("DSISound/0"); if (s != null) s.say2("updateVolume", c + ",1," + n + ",1", null); heard(); }
     private boolean sound(Car.Service v, String s, String n, Object[] a) {
@@ -73,33 +73,36 @@ final class Devices {
     }
 
     // ---- a USB stick with made-up tracks
-    private boolean stick; private int track, playing, at; private boolean clock;   // playing as in the interface: 1 ready, 3 plays, 5 pause
-    private static final String[] SONG = { "First tune", "Second tune", "Third tune", "Fourth tune", "Fifth tune", "Sixth tune" };
-    private String song(int k) { return "ListEntry(" + (k + 1) + ",track" + (k + 1) + ".mp3," + SONG[k] + ",1,180,0,ListEntryExt(Emulator album,1,Emulator,1,null," + (k + 1) + ",0,0,0))"; }
-    private String songs(long from, int off, int n) { StringBuffer b = new StringBuffer("["); int k = (from > 0 ? (int) from - 1 : 0) + off; if (k < 0) k = 0; if (n <= 0) n = SONG.length; for (int c = 0; k < SONG.length && c < n; k++, c++) b.append(c == 0 ? "" : ",").append(song(k)); return b.append("]").toString(); }
+    private boolean stick; private int serial = 1; private int track, playing, at; private boolean clock;   // playing as in the interface: 1 ready, 3 plays, 5 pause
+    private String label = "TEST MUSIC"; private Song[] list = made();   // made-up tracks, or what the window found on a real stick ("usb track ...")
+    private static final class Song { String title, artist, album, file; int secs; Song(String t, String a, String b, String f, int s) { title = t; artist = a; album = b; file = f; secs = s < 1 ? 1 : s; } }
+    private static Song[] made() { String[] t = { "First tune", "Second tune", "Third tune", "Fourth tune", "Fifth tune", "Sixth tune" }; Song[] r = new Song[t.length]; for (int k = 0; k < t.length; k++) r[k] = new Song(t[k], "Emulator", "Emulator album", "track" + (k + 1) + ".mp3", 180); return r; }
+    private static final Song NONE = new Song("", "", "", "", 1); private Song now() { return track < list.length ? list[track] : NONE; }
+    private String song(int k) { Song s = list[k]; return "ListEntry(" + (k + 1) + "," + Car.quote(s.file) + "," + Car.quote(s.title) + ",1," + s.secs + ",0,ListEntryExt(" + Car.quote(s.album) + ",1," + Car.quote(s.artist) + ",1,null," + (k + 1) + ",0,0,0))"; }
+    private String songs(long from, int off, int n) { StringBuffer b = new StringBuffer("["); int k = (from > 0 ? (int) from - 1 : 0) + off; if (k < 0) k = 0; if (n <= 0) n = list.length; for (int c = 0; k < list.length && c < n; k++, c++) b.append(c == 0 ? "" : ",").append(song(k)); return b.append("]").toString(); }
     private void state(Car.Service v, int p) { playing = p; v.now("updatePlaybackState"); v.now("updatePlayPosition"); heard();
-        if (!clock) { clock = true; Thread t = new Thread("emu-music") { public void run() { for (;;) { try { Thread.sleep(1000); } catch (InterruptedException e) { return; } if (playing != 3) continue; Car.Service m = car.live("DSIMediaPlayer/0"); if (++at >= 180) step(m, 1); else m.now("updatePlayPosition"); } } }; t.setDaemon(true); t.start(); } }
-    private void step(Car.Service v, int d) { track = (track + d + SONG.length) % SONG.length; at = 0; v.now("updatePlayPosition"); heard(); }
+        if (!clock) { clock = true; Thread t = new Thread("emu-music") { public void run() { for (;;) { try { Thread.sleep(1000); } catch (InterruptedException e) { return; } if (playing != 3) continue; Car.Service m = car.live("DSIMediaPlayer/0"); if (++at >= now().secs + (label.equals("TEST MUSIC") ? 0 : 3)) step(m, 1); /* a real file ends when the window says so */ else m.now("updatePlayPosition"); } } }; t.setDaemon(true); t.start(); } }
+    private void step(Car.Service v, int d) { if (list.length == 0) return; track = ((track + d) % list.length + list.length) % list.length; at = 0; v.now("updatePlayPosition"); heard(); }
     private boolean media(Car.Service v, String s, String n, Object[] a) {
         if (s.equals("DSIMediaPlayer")) {
             if (n.equals("setActiveMedia")) { at = 0; if (num(a, 0) == 0) { playing = 0; v.now("updateActiveMedia"); state(v, 0); return true; } playing = 1; v.now("updateActiveMedia"); v.now("updateCapabilities"); v.now("updatePlaybackModeList"); v.now("updatePlaybackMode"); v.now("updatePlayViewSize"); v.now("updatePlaybackFolder"); state(v, 1); return true; }
             if (n.equals("play") || n.equals("resume")) { state(v, 3); return true; }
             if (n.equals("pause") || n.equals("stop")) { state(v, n.equals("stop") ? 4 : 5); return true; }
-            if (n.equals("setEntry")) { track = Math.max(0, Math.min(SONG.length - 1, num(a, 0) - 1)); at = num(a, 1) / 1000 % 180; state(v, playing == 5 ? 5 : 3); return true; }
+            if (n.equals("setEntry")) { track = Math.max(0, Math.min(list.length - 1, num(a, 0) - 1)); at = num(a, 1) / 1000 % now().secs; state(v, playing == 5 ? 5 : 3); return true; }
             if (n.equals("skip")) { int x = num(a, 0), c = Math.max(1, num(a, 1)); if (x == 2) { at = 0; step(v, 0); } else step(v, x == 1 ? -c : c); return true; }
-            if (n.equals("requestDetailInfo")) { int k = Math.max(0, Math.min(SONG.length - 1, num(a, 0) - 1)); v.say2("responseDetailInfo", "EntryInfo(" + (k + 1) + ",track" + (k + 1) + ".mp3,1," + SONG[k] + "," + (k + 1) + "," + SONG.length + ",1,1,1,Emulator album,Emulator,Test,2026,,192000,44100,0,0,null)", null); return true; }
-            if (n.equals("requestPlayView")) { v.say2("responsePlayView", songs(a[0] instanceof Long ? ((Long) a[0]).longValue() : 0, num(a, 1), num(a, 2)) + "," + num(a, 1) + "," + SONG.length + ",0", null); return true; }
+            if (n.equals("requestDetailInfo")) { int k = Math.max(0, Math.min(list.length - 1, num(a, 0) - 1)); Song g = k < list.length ? list[k] : NONE; v.say2("responseDetailInfo", "EntryInfo(" + (k + 1) + "," + Car.quote(g.file) + ",1," + Car.quote(g.title) + "," + (k + 1) + "," + list.length + ",1,1,1," + Car.quote(g.album) + "," + Car.quote(g.artist) + ",,,,192000,44100,0,0,null)", null); return true; }
+            if (n.equals("requestPlayView")) { v.say2("responsePlayView", songs(a[0] instanceof Long ? ((Long) a[0]).longValue() : 0, num(a, 1), num(a, 2)) + "," + num(a, 1) + "," + list.length + ",0", null); return true; }
             if (n.equals("setPlaybackMode")) { v.say2("updatePlaybackMode", "$0,1", a); return true; }
             if (n.equals("setPlaySelection")) { v.say2("responseSetPlaySelection", "$0,0", a); return true; }
         }
         if (s.equals("DSIMediaBrowser")) {
             if (n.equals("requestList")) { v.say2("responseList", songs(a[0] instanceof Long ? ((Long) a[0]).longValue() : 0, num(a, 1), num(a, 2)) + ",0", null); return true; }
-            if (n.equals("setBrowseMedia")) { v.say2("updateBrowseMedia", "$0,$1,1", a); v.now("updateBrowseFolder"); v.say2("updateListSize", (num(a, 0) == 0 ? 0 : SONG.length) + ",0,1", null); return true; }
+            if (n.equals("setBrowseMedia")) { v.say2("updateBrowseMedia", "$0,$1,1", a); v.now("updateBrowseFolder"); v.say2("updateListSize", (num(a, 0) == 0 ? 0 : list.length) + ",0,1", null); return true; }
             if (n.equals("setBrowseMode")) { v.say2("updateBrowseMode", "$0,1", a); return true; }
-            if (n.equals("setContentFilter")) { v.say2("updateContentFilter", "$0,1", a); v.now("updateBrowseFolder"); v.say2("updateListSize", SONG.length + ",0,1", null); return true; }
+            if (n.equals("setContentFilter")) { v.say2("updateContentFilter", "$0,1", a); v.now("updateBrowseFolder"); v.say2("updateListSize", list.length + ",0,1", null); return true; }
             if (n.equals("resetSelection")) { v.say2("selectionResult", "0,0,false,0,0,0,0,0", null); return true; }
-            if (n.equals("addSelection")) { v.say2("selectionResult", "0,0,false,0,0,0," + SONG.length + ",0", null); return true; }
-            if (n.equals("changeFolder")) { v.say2("updateBrowseFolder", "$0,1", a); v.say2("updateListSize", SONG.length + ",0,1", null); return true; }
+            if (n.equals("addSelection")) { v.say2("selectionResult", "0,0,false,0,0,0," + list.length + ",0", null); return true; }
+            if (n.equals("changeFolder")) { v.say2("updateBrowseFolder", "$0,1", a); v.say2("updateListSize", list.length + ",0,1", null); return true; }
         }
         return false;
     }
@@ -177,14 +180,14 @@ final class Devices {
         }
         if (s.equals("DSIMediaBase") && !"off".equals(set.getProperty("usb"))) {
             if (u.equals("updateDeviceList")) return "[DeviceInfo(1,2,1,0)],1";
-            if (u.equals("updateMediaList")) return stick ? "[MediaInfo(1,1,7,emulator-usb-1,TEST MUSIC,/fs/usb0_0," + (8 | 65536 | 131072 | 262144 | 524288) + ",MediaCapabilities(false,false,false,false,false,false,true,false,true,false,false,false))],1" : "[MediaInfo(1,0,10,,,,0,null)],1";
+            if (u.equals("updateMediaList")) return stick ? "[MediaInfo(1,1,7,emulator-usb-" + serial + "," + Car.quote(label) + ",/fs/usb0_0," + (8 | 65536 | 131072 | 262144 | 524288) + ",MediaCapabilities(false,false,false,false,false,false,true,false,true,false,false,false))],1" : "[MediaInfo(1,0,10,,,,0,null)],1";
         }
         if (s.equals("DSIMediaBrowser") && stick && u.equals("updateBrowseFolder")) return "[ListEntry(0,/,/,4,0,0,null)],1";
         if (s.equals("DSIMediaPlayer") && stick) {
             if (u.equals("updateActiveMedia")) return playing == 0 ? "0,0,0,0,1" : "1,1,0,0,1";
             if (u.equals("updatePlaybackState")) return playing + ",1";
-            if (u.equals("updatePlayPosition")) return (track + 1) + "," + at * 1000 + ",180000,1";   // milliseconds
-            if (u.equals("updatePlayViewSize")) return SONG.length + ",0,1";
+            if (u.equals("updatePlayPosition")) return (track + 1) + "," + at * 1000 + "," + now().secs * 1000 + ",1";   // milliseconds
+            if (u.equals("updatePlayViewSize")) return list.length + ",0,1";
             if (u.equals("updateCapabilities")) return "Capabilities(true,true,true,true,true,false,false,false,false,true,true,true,true,true,true,true,true,true,false,true,true,true,false,false),1";
             if (u.equals("updatePlaybackModeList")) return "[PlaybackMode(0,0,0),PlaybackMode(1,1,0)],1";
         }
@@ -225,11 +228,12 @@ final class Devices {
             if (u.equals("updateRegisterState")) return "RegisterStateStruct(1," + net() + ",00101,0),1";
             if (u.equals("updateNetworkProvider")) return "NetworkProviderName(" + net() + ",00101,0),1";
             if (u.equals("updateServiceProvider")) return "ServiceProvider(true,false," + net() + "),1";
-            if (u.equals("updateSignalQuality")) return get("phone.signal", "4") + ",1";
-            if (u.equals("updateBatteryChargeLevel")) return get("phone.battery", "80") + ",1";
+            if (u.equals("updateSignalQuality")) return (real != null ? bars : get("phone.signal", "4")) + ",1";
+            if (u.equals("updateBatteryChargeLevel")) return (real != null ? charge : get("phone.battery", "80")) + ",1";
             if (u.equals("updateHandsFreeMode")) return "1,1";
             if (u.equals("updatePhoneInformation")) return "PhoneInformation(,,,," + addr() + "," + pname() + ",0,0,0,0,1,1,),1";
             if (u.equals("updateCallList")) return calls() + ",1";
+            if (u.equals("updateCallDurationList")) return (call == 4 ? "[CallDuration(1," + (System.currentTimeMillis() - since) / 1000 + ")]" : "[]") + ",1";
         }
         if (s.equals("DSIMobileEquipmentTopology") && phone()) return u.equals("updateTopology") ? "[0,1],1" : u.equals("updateUsage") ? "[1,1],1" : null;
         if (s.equals("DSIWLAN") && wlan()) {
@@ -243,15 +247,21 @@ final class Devices {
     }
 
     private static final int PROF = 2 | 32768;   // telephone (hands-free) and music
-    private String pname() { return get("phone.name", "Test phone"); }
+    private String typed = "";
+    private String real, bars = "0", charge = "0";   // a real phone behind the page: its name, signal 0-5, battery in percent
+    private String pname() { return real != null ? Car.quote(real) : get("phone.name", "Test phone"); }
     private String addr() { return get("phone.address", "02005E000001"); }
-    private String net() { return get("phone.network", "Testnet"); }
-    private String text() { return "AMFMRadioText(" + pi(tuned) + "," + get("radio.text", "Radio text of the emulator") + ")"; }
+    private String net() { return real != null ? "" : get("phone.network", "Testnet"); }
+    private boolean own; private final ArrayList found = new ArrayList();
+    private String text() { int k = index(tuned); return "AMFMRadioText(" + pi(tuned) + "," + Car.quote(own ? k < 0 ? "" : name[k] : get("radio.text", "Radio text of the emulator")) + ")"; }
+    private static String[] cut(String s) { ArrayList l = new ArrayList(); for (int b = 0;;) { int e = s.indexOf('|', b); l.add(e < 0 ? s.substring(b) : s.substring(b, e)); if (e < 0) return (String[]) l.toArray(new String[l.size()]); b = e + 1; } }   // this Java has no String.split
+    /** The window writes other letters than ASCII as \\uXXXX. */
+    private static String plain(String s) { StringBuffer b = new StringBuffer(); for (int k = 0; k < s.length(); k++) if (s.charAt(k) == '\\' && k + 5 < s.length() && s.charAt(k + 1) == 'u') { b.append((char) Integer.parseInt(s.substring(k + 2, k + 6), 16)); k += 5; } else b.append(s.charAt(k)); return b.toString(); }
     private int index(int f) { for (int k = 0; k < khz.length; k++) if (khz[k] == f) return k; return -1; }
     private int pi(int f) { int k = index(f); return k < 0 ? 0 : 0xC201 + k; }
     private String station(int f) {
         int k = index(f); String n = k < 0 ? "" : name[k]; boolean r = k >= 0;
-        return "Station(" + n + "," + f + "," + pi(f) + "," + (r ? 5 : 1) + ",10,1," + r + ",false,false,false,false," + r + "," + n + ",false,,,false,0,0,false,false,null)";
+        n = Car.quote(n); return "Station(" + n + "," + f + "," + pi(f) + "," + (r ? 5 : 1) + ",10,1," + r + ",false,false,false,false," + r + "," + n + ",false,,,false,0,0,false,false,null)";
     }
     private String calls() { return call == 0 ? "[]" : "[CallInformation(1," + call + ",0,," + number + ",null,129,0,0,0,0,null,0)]"; }
 
@@ -277,8 +287,18 @@ final class Devices {
             if (n.equals("switchREG")) { v.say2("updateREGSwitchStatus", "$0,1", a); return true; }
             if (n.equals("switchLinkingDeviceUsage")) { v.say2("updateLinkingUsageStatus", "$0,1", a); return true; }
         }
+        if (s.equals("DSIAdbList") && n.indexOf("Speller") > 0) {   // typing a number looks for it in the address book: nobody is in there
+            if (n.equals("startSpeller")) typed = ""; else if (n.equals("addSpellerChars")) typed += a[1]; else if (n.equals("removeSpellerChar")) typed = typed.length() > 0 ? typed.substring(0, typed.length() - 1) : ""; else return false;
+            v.say2("spellerResult", "0,1,[],0,0123456789+*#," + typed, a); return true;
+        }
         String l = n.toLowerCase();
         if (s.equals("DSIMobileEquipment") && phone() && linked) {
+            if (real != null && (l.endsWith("dialnumber") || l.endsWith("acceptcall") || l.endsWith("hangupcall"))) {   // the page passes it on to the phone, whose answer comes back as "call set"
+                if (l.endsWith("dialnumber")) { number = String.valueOf(a[0]); v.say2("responseDialNumber", "0,null", a); Car.say("handset dial " + number); }
+                else if (l.endsWith("acceptcall")) { v.say2("responseAcceptCall", "0", a); Car.say("handset answer"); }
+                else { v.say2("responseHangupCall", "0", a); Car.say("handset end"); }
+                return true;
+            }
             if (l.endsWith("dialnumber")) { number = String.valueOf(a[0]); v.say2("responseDialNumber", "0,null", a); calling(1); later(2000, 1, 2); later(4000, 2, 4); return true; }
             if (l.endsWith("acceptcall")) { v.say2("responseAcceptCall", "0", a); calling(4); return true; }
             if (l.endsWith("hangupcall")) { v.say2("responseHangupCall", "0", a); calling(0); return true; }
@@ -301,7 +321,10 @@ final class Devices {
         v.say2(status, "1", null); tuned = f; v.now("updateSelectedStation"); v.now("updateRadioText"); v.say2(status, "2", null); heard();
     }
 
+    private long since; private int turn;
     private void calling(int state) {
+        final int me = ++turn; if (state == 4 && call != 4) since = System.currentTimeMillis();
+        if (state == 4) { Thread t = new Thread("emu-talk") { public void run() { while (call == 4 && turn == me) { Car.Service v = car.live("DSIMobileEquipment/0"); if (v != null) v.now("updateCallDurationList"); try { Thread.sleep(1000); } catch (InterruptedException e) { return; } } } }; t.setDaemon(true); t.start(); }
         call = state; Car.say("call " + state); Car.Service v = car.live("DSIMobileEquipment/0"); if (v == null) return;
         v.now("updateCallList"); v.now("updateActivationState");
     }
@@ -310,23 +333,32 @@ final class Devices {
         t.setDaemon(true); t.start();
     }
     private void link() {
-        Car.Service b = car.live("DSIBluetooth/0"), m = car.live("DSIMobileEquipment/0"); if (!linked) call = 0;
+        Car.Service b = car.live("DSIBluetooth/0"), m = car.live("DSIMobileEquipment/0"); if (!linked && call != 0) { call = 0; Car.say("call 0"); }
         if (b != null) { b.now("updateTrustedDevices"); b.now("updateHUCandBTHSState"); }
         if (m != null) { String[] u = { "updateActivationState", "updateRegisterState", "updateNetworkProvider", "updateSignalQuality", "updateBatteryChargeLevel", "updatePhoneInformation", "updateCallList" }; for (int k = 0; k < u.length; k++) m.now(u[k]); }
     }
 
     /** The driver script's words: true = done here. */
     boolean act(String w, String r) {
+        if (w.equals("call") && r.startsWith("set ")) { String[] f = cut(r.substring(4) + "||"); if (f[1].length() > 0) number = f[1]; int c = Integer.parseInt(f[0]); if (c == 0) number = ""; if (c != call || c == 3) calling(c); return true; }
         if (w.equals("call")) { if (r.startsWith("in")) { number = r.substring(2).trim(); calling(3); } else calling(r.equals("answer") ? 4 : 0); return true; }
         if (w.equals("volume")) { if (r.equals("mute")) { Car.Service v = car.live("DSIAudioManagement/0"); if (v != null) sound(v, "DSIAudioManagement", over.contains(new Integer(8)) ? "releaseConnection" : "requestConnection", new Object[] { new Integer(8) }); } else { int c = active() == 8 ? ent : active(), d = Integer.parseInt(r.startsWith("+") ? r.substring(1) : r); Car.Service k = car.live("DSIKeyPanel/0"); if (k != null && !dark && !off) k.say2("updateEncoder2", "13,17," + d + ",0,1", null);   /* the HMI only shows its bar; the amplifier changes the volume */ loud(c, volume(c) + d); } return true; }
         if (w.equals("cluster")) {   // "phone": the steering wheel's phone key; "dial <number>": a number picked in the cluster's list
             if (r.startsWith("dial ")) { Car.Service v = car.live("DSIBAP/0"); String t = r.substring(5).trim(); byte[] d = new byte[t.length() + 2]; d[0] = (byte) t.length(); /* number, then an empty name */ for (int k = 0; k < t.length(); k++) d[k + 1] = (byte) t.charAt(k); if (v != null) v.bytes("indicationByteSequence", 40, 26, 4, d); }
             else if (!handset()) Car.say("cluster no call"); return true; }
         if (w.equals("power")) { power(); return true; }
+        if (w.equals("sound")) { told = ""; heard(); return true; }   // for a page that was loaded again
         if (w.equals("ignition")) { ignition(r.equals("on")); return true; }
-        if (w.equals("usb")) { stick = r.equals("in"); if (!stick) playing = 0; Car.Service v = car.live("DSIMediaBase/0"); if (v != null) { v.now("updateDeviceList"); v.now("updateMediaList"); } return true; }
-        if (w.equals("media")) { Car.Service v = car.live("DSIMediaPlayer/0"); if (v == null || playing == 0) return true; if (r.equals("next")) step(v, 1); else if (r.equals("previous")) step(v, -1); else state(v, r.equals("play") ? 3 : 5); return true; }
-        if (w.equals("phone")) { linked = r.equals("connect"); link(); return true; }
+        if (w.equals("usb") && r.startsWith("name ")) { label = plain(r.substring(5)); found.clear(); return true; }   // a real stick: its name, its pieces, then "usb in"
+        if (w.equals("usb") && r.startsWith("track ")) { String[] f = cut(r.substring(6)); String[] q = new String[5]; for (int k = 0; k < 5; k++) q[k] = k < f.length ? plain(f[k]) : ""; found.add(new Song(q[1], q[2], q[3], q[4], Integer.parseInt(q[0].trim()))); return true; }
+        if (w.equals("usb") && r.equals("test")) { label = "TEST MUSIC"; list = made(); track = at = playing = 0; serial++; r = "in"; }
+        if (w.equals("usb") && r.equals("real")) { list = (Song[]) found.toArray(new Song[found.size()]); track = at = playing = 0; serial++; r = "in"; }
+        if (w.equals("radio") && r.startsWith("list ")) { String[] f = cut(r.substring(5)); int[] z = new int[f.length]; String[] m = new String[f.length]; boolean on = false; for (int k = 0; k < f.length; k++) { int b = f[k].indexOf(' '); z[k] = Integer.parseInt(f[k].substring(0, b)); m[k] = plain(f[k].substring(b + 1)); on |= z[k] == tuned; } khz = z; name = m; if (!on) tuned = z[0]; own = true; Car.Service v = car.live("DSIAMFMTuner/0"); if (v != null) { v.now("updateStationList"); v.now("updateSelectedStation"); v.now("updateRadioText"); } heard(); return true; }
+        if (w.equals("usb")) { stick = r.equals("in"); if (!stick) { playing = at = 0; heard(); } Car.Service v = car.live("DSIMediaBase/0"); if (v != null) { v.now("updateDeviceList"); v.now("updateMediaList"); } return true; }
+        if (w.equals("media")) { Car.Service v = car.live("DSIMediaPlayer/0"); if (v == null || playing == 0) return true; if (r.equals("next")) step(v, 1); else if (r.equals("previous")) step(v, -1); else if (r.startsWith("ended ")) { if (Integer.parseInt(r.substring(6)) == track) step(v, 1); } else state(v, r.equals("play") ? 3 : 5); return true; }
+        if (w.equals("phone") && r.startsWith("real ")) { real = plain(r.substring(5)); linked = true; link(); return true; }
+        if (w.equals("phone") && r.startsWith("bars ")) { String[] f = cut(r.substring(5)); bars = f[0]; charge = f[1]; link(); return true; }
+        if (w.equals("phone")) { real = null; linked = r.equals("connect"); link(); return true; }
         if (w.equals("radio")) { Car.Service v = car.live("DSIAMFMTuner/0"); if (v != null) tune(v, Integer.parseInt(r), "selectStationStatus"); return true; }
         return false;
     }

@@ -81,8 +81,11 @@ public final class Car implements BundleActivator, ServiceAdmin, Runnable {
     private void act(String l) throws Exception {
         int b = l.indexOf(' '); String w = b < 0 ? l : l.substring(0, b), r = b < 0 ? "" : l.substring(b + 1).trim();
         String xy = r.replace(' ', ',');
+        // before its first picture the HMI is still being put together: a key then is lost at best, and asking its key code too early breaks its start
+        if (!Screen.drawn && " tap press release lift drag key ".indexOf(" " + w + " ") >= 0) { say("not started yet: " + w); return; }
         if (dev.act(w, r)) return;
-        if ("tap".equals(w)) { gesture(4, xy); Thread.sleep(120); gesture(1, xy + ",1"); gesture(3, xy); }
+        if ("trace".equals(w)) trace = "on".equals(r.trim());   // every request and answer in the log
+        else if ("tap".equals(w)) { gesture(4, xy); Thread.sleep(120); gesture(1, xy + ",1"); gesture(3, xy); }
         else if ("press".equals(w)) gesture(4, xy);
         else if ("release".equals(w)) gesture(3, xy);
         else if ("lift".equals(w)) { gesture(1, xy + ",1"); gesture(3, xy); }   // after "press" at the same place: a tap
@@ -366,6 +369,10 @@ public final class Car implements BundleActivator, ServiceAdmin, Runnable {
         return deflt(t, s);
     }
 
+    /** Text from elsewhere (titles, station names) inside a value: the characters with a meaning there are put aside. */
+    static String quote(String s) { StringBuffer b = new StringBuffer("\uE000"); for (int k = 0; k < s.length(); k++) { int i = ",()[]".indexOf(s.charAt(k)); b.append(i < 0 ? s.charAt(k) : (char) (0xE001 + i)); } return b.toString(); }
+    private static String unquote(String s) { if (s == null || s.indexOf('\uE000') < 0) return s; StringBuffer b = new StringBuffer(); for (int k = 0; k < s.length(); k++) { int i = s.charAt(k) - 0xE001; if (i >= 0 && i < 5) b.append(",()[]".charAt(i)); else if (i != -1) b.append(s.charAt(k)); } return b.toString(); }
+
     static Object deflt(Class t, String s) {
         if (t == Void.TYPE) return null;
         if (t == Integer.TYPE) return new Integer(s == null ? 0 : Integer.parseInt(s));
@@ -376,7 +383,7 @@ public final class Car implements BundleActivator, ServiceAdmin, Runnable {
         if (t == Character.TYPE) return new Character(s == null || s.length() == 0 ? '\0' : s.charAt(0));
         if (t == Float.TYPE) return new Float(s == null ? 0 : Float.parseFloat(s));
         if (t == Double.TYPE) return new Double(s == null ? 0 : Double.parseDouble(s));
-        if (t == String.class) return s == null ? "" : s;
+        if (t == String.class) return s == null ? "" : unquote(s);
         if (t.isArray()) return Array.newInstance(t.getComponentType(), 0);
         try { Constructor c = t.getConstructor(new Class[0]); return c.newInstance(new Object[0]); } catch (Throwable e) { return null; }
     }

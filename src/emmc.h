@@ -28,7 +28,7 @@ static void xfer(uint8_t*src,uint32_t lba,uint32_t bs,uint32_t n,int rd){ // mov
     while(slen&&left){ uint32_t o=pos&511,c=512-o; if(c>slen)c=slen; if(c>left)c=left; uint8_t*g=ram+(seg-RAMB); if(seg<RAMB||seg-RAMB+c>ramsz){fprintf(stderr,"[bad DMA %08x]\n",seg);return;}
       uint8_t*s=src?src+(pos&~511u):rd?sec(lba+pos/512):wsec(lba+pos/512); if(rd){ if(memcmp(g,s+o,c)){ memcpy(g,s+o,c); uint32_t p=(seg-RAMB)>>12; if(!tbflush||p<npl)npl=p; if(!tbflush||p>nph)nph=p; newpg[p]=1; tbflush=1; } } else if(!src)memcpy(s+o,g,c); seg+=c;pos+=c;slen-=c;left-=c; }
     if(mode<2||!more)break; }
-  R32(0)=seg; sdint(2); }
+  R32(0)=seg; sdint(2); STOPNOW }
 static void sdcmd(uint32_t cmd,uint32_t arg){ int ix=cmd>>8&63,data=cmd>>5&1; uint32_t bs=R16(4)&0xfff,n=(R16(0xc)&2)?R16(6):1; if(!(R16(0xc)&0x20))n=1; uint32_t st=0x900;
   if(sdlog>0){sdlog--;fprintf(stderr,"[mmc cmd%d arg %08x data %d bs %u n %u mode %x hc %x]\n",ix,arg,data,bs,n,R16(0xc),sdr[0x28]);}
   if((ix==8&&!data)||ix==55||ix==5||ix==41||ix==52){ sdint(1u<<16); return; }

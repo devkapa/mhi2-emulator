@@ -27,6 +27,7 @@ import org.osgi.framework.BundleContext;
  * from which glreplay draws the pictures on the Mac.
  */
 public final class Screen extends GLDrawableFactory implements BundleActivator {
+    static volatile boolean drawn;   // there has been a picture
     static final int W = Integer.getInteger("emu.width", 1280).intValue(), H = Integer.getInteger("emu.height", 640).intValue();
 
     public Screen() { }
@@ -65,7 +66,7 @@ public final class Screen extends GLDrawableFactory implements BundleActivator {
         public void setSize(int a, int b) { w = a; h = b; }
         public int getWidth() { return w; }
         public int getHeight() { return h; }
-        public void swapBuffers() { frames++; if (frames < 4 || frames % 100 == 0) Car.say("frame " + frames + " on surface " + id); Tape.call("emuSwap", new Object[] { new Integer(id), new Integer((int) (System.currentTimeMillis() - T0)) }, 1); }
+        public void swapBuffers() { frames++; drawn = true; if (frames < 4 || frames % 100 == 0) Car.say("frame " + frames + " on surface " + id); Tape.call("emuSwap", new Object[] { new Integer(id), new Integer((int) (System.currentTimeMillis() - T0)) }, 1); }
         public GLCapabilities getChosenGLCapabilities() { return caps; }
         public GLContext getContext() { return ctx; }
         public void bindTexture() { }

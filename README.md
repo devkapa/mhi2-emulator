@@ -9,7 +9,7 @@ Runs the main processor of a Harman **MHI2** head unit (MIB2 High, Nvidia Tegra 
 Get the file for your computer from [Releases](https://github.com/devkapa/mhi2-emulator/releases), unpack it and open it:
 
 - **Mac** (Apple silicon or Intel): `MHI2 emulator`. It is not signed with a paid Apple certificate, so macOS stops it the first time: System Settings > Privacy & Security > Open Anyway.
-- **Windows** (10 or newer): `mhi2-emulator.exe`, with `unicorn.dll` next to it. SmartScreen may ask once.
+- **Windows** (10 or newer): `mhi2-emulator.exe`. SmartScreen may ask once.
 - **Linux** (x86-64, glibc 2.35 or newer): `./mhi2-emulator`.
 
 A page opens in your browser. Choose the update package you downloaded and press Start. The program takes the four images it needs out of a `.7z` or `.zip` (or the first part, `.001`), checks them against the package's check sums and keeps them in its own folder (about 1.5 GB), so this happens once. RAR and password-protected packages have to be unpacked by you; then choose the folder. Tested with the K4525 update of a Volkswagen MHI2 unit; others may or may not start. The first picture takes about half a minute on a fast computer. Then the screen reacts to the mouse as to a finger, and left of it are the five touch keys of the 9.2-inch unit: Menu, Home, power, volume up and down. In a wide enough window (about 1,450 points) the picture has its own 1280 × 640 points, not enlarged or reduced. The panels below it:
@@ -19,14 +19,26 @@ A page opens in your browser. Choose the update package you downloaded and press
 | Car, Steering wheel | ignition, the wheel's buttons |
 | Sound | hear what the amplifier would play: radio (a made-up programme), USB music, ringtone, CarPlay; use your microphone in CarPlay calls |
 | Instrument cluster | what the unit sends to the display behind the steering wheel: song, route, distance, turn arrow, calls. The wheel's phone key accepts and ends calls |
-| Radio, Phone, USB | five stations, a phone that calls or is called, a USB stick with made-up tracks |
-| Wireless CarPlay | a simulated phone that comes near, pairs over Bluetooth, gets the Wi-Fi details and starts CarPlay with the CarPlay programs **you** put into the unit; then picture, touch, music, calls and a route |
-| SD card | a folder of yours as the SD card; run its start script; get back what the unit wrote |
+| Radio | real stations, see below; five made-up ones until you add yours |
+| Phone | your own phone over Bluetooth (Mac only, see below), or a made-up one |
+| USB stick | the music on a real stick or in a folder, see below; or made-up tracks |
+| Wireless CarPlay phone | a simulated phone that comes near, pairs over Bluetooth, gets the Wi-Fi details and starts CarPlay with the CarPlay programs **you** put into the unit; then picture, touch, music, calls and a route |
+| SD card | a real card or a folder of yours as the SD card; run its start script; get back what the unit wrote |
 | Command line | commands inside the unit |
 
 "Try your own changes" loads a jar in front of the HMI's classes. "Keep the unit's storage" keeps what was written to its flash, so a permanent installation can be tried out over several starts; "as new" puts the update's own files back.
 
-**A map.** Volkswagen's map packages are encrypted and tied to a licence for one unit; this program does not get around that and cannot show them. Instead choose an open map file, `.osm.pbf`, `.osm` or GeoJSON, for example an extract of your region from [OpenStreetMap](https://www.openstreetmap.org/copyright). It is drawn under the HMI's own map page (zoom with the mouse wheel, drag) and in the simulated phone's map. Without one, navigation says that its data are missing. There is no address search and no route calculation on the unit's side.
+**Your own devices.**
+
+- **USB stick:** plug it into the computer. The unit shows its name and the music on it (MP3, AAC, FLAC, WAV, Ogg) with title, artist and album, and you hear the real files. Pull it out and the unit loses the source, as in the car. Files the browser cannot play, such as WMA, stay silent.
+- **SD card:** put it into the computer's reader and choose it before the start. It is read once at the start and never written to; what the unit writes to its card can be saved to a folder. A card with very much on it may not fit into memory.
+- **Radio:** "Add local stations" looks a station up in the public directory [radio-browser.info](https://www.radio-browser.info) and plays its internet stream on the frequency you enter. The unit shows its name. This is not reception: for that the computer would need a radio receiver, which is not supported yet.
+- **Phone:** on a Mac, "Connect my phone" makes the Mac's own Bluetooth the unit's hands-free set. Pair the phone with the Mac first (Bluetooth settings open, then pick the Mac on the phone: the phone sees the Mac's name, never the emulator's). Then calls ring on the unit's screen, and the unit answers, ends and dials. **This part is new and has only been tested with a stand-in for the phone, not with a real one.** Contacts and the phone's music are not passed on. macOS asks once whether the program may use Bluetooth.
+- **CarPlay with a real iPhone does not work** and will not this way: an iPhone only starts it with a unit that proves itself with a genuine Apple authentication chip, which a computer does not have.
+
+**The start picture.** In the car another processor plays it, from a file `splash.canim` that is not part of the main unit's images. Choose such a file of your own at the start and it plays before the first page. None is included.
+
+**A map.** Volkswagen's map packages are encrypted and tied to a licence for one unit; this program does not get around that and cannot show them. Instead choose an open map file, `.osm.pbf`, `.osm` or GeoJSON, for example an extract of your region from [OpenStreetMap](https://www.openstreetmap.org/copyright). It is drawn under the HMI's own map page (zoom with the mouse wheel, drag) and in the simulated phone's map. Without one, the map page shows an empty grid. There is no address search and no route calculation on the unit's side.
 
 The program answers only on your own computer (127.0.0.1) and only to its own page. The firmware package or folder is only read. What the HMI saves is kept in the program's data folder (`--help` shows it) until you press "Forget the unit's saved settings".
 
@@ -34,8 +46,8 @@ The program answers only on your own computer (127.0.0.1) and only to its own pa
 
 ## What is simulated, and what stays different from the car
 
-- **The unit's second processor** (radio, CAN bus, amplifier) and the Bluetooth, Wi-Fi, USB and video hardware are stand-ins. They answer the unit's software as those parts would, so its own programs run unchanged on top, but no radio waves, no real Bluetooth protocol and no real Wi-Fi are involved. Range, interference, bit rate and reconnecting can only be judged in a car.
-- **A real iPhone cannot connect**, and real CarPlay is not included. The phone is a simulation written for this project. It does not check the unit's Apple certificate, and the authentication chip here is an invented one.
+- **The unit's second processor** (radio, CAN bus, amplifier) and the Bluetooth, Wi-Fi, USB and video hardware are stand-ins. They answer the unit's software as those parts would, so its own programs run unchanged on top, but the unit's own Bluetooth, Wi-Fi and tuner software never touches a real radio wave. A real phone, stick or station is handed to it by the computer. Range, interference, bit rate and reconnecting can only be judged in a car.
+- **A real iPhone cannot start CarPlay**, and real CarPlay is not included. The CarPlay phone is a simulation written for this project. It does not check the unit's Apple certificate, and the authentication chip here is an invented one.
 - **Voice control** asks for its activation code, as a unit without the licence does. The program does not get around that.
 - **Speed and timing.** Four fast cores are emulated on one, so pages open more slowly than in the unit (up to 3 seconds the first time). Buttons therefore count as held only after three times the unit's time (`hold=1` in `car.properties` gives the original).
 - A pass here does not prove that something works in the car.
@@ -53,7 +65,7 @@ For automatic tests, without a window:
 | `emu.sh loadall` | loads and initialises every class of `JAR=<jar>` and lists those that fail |
 | `emu.sh hmi [seconds]` | starts the whole HMI, follows a script of taps, keys and car messages, saves what it draws as PNG |
 
-Needs: the Xcode command line tools, Python 3, [Unicorn](https://www.unicorn-engine.org) 2.1 (`pip install unicorn`) and, except for `shell`, a JDK 8 (the unit runs Java 1.3 class files).
+Needs: the Xcode command line tools, Python 3, the processor emulation (`sh unicorn/build.sh <folder>`, then `UNICORN=<folder>`; the Python package `unicorn` 2.1 works too, more slowly) and, except for `shell`, a JDK 8 (the unit runs Java 1.3 class files).
 
 `FW` is the folder of the unpacked firmware's main unit (`MMX2`), with these files:
 
@@ -73,7 +85,7 @@ The firmware files are only read; the unit's writes stay in memory. `FILES` puts
 
 ## Building the program
 
-`sh app/build.sh out` with a C compiler, Python 3, the Python package `unicorn` 2.1.4 and a JDK 8 (`JDK=<folder>`), clang and `ld.lld` (for the unit's ARM code); `sh app/test.sh out` checks the result without a firmware. The published programs come from `.github/workflows/build.yml`.
+`sh app/build.sh out` with a C compiler, Python 3, `UNICORN=<folder>` made by `unicorn/build.sh` (needs cmake) and a JDK 8 (`JDK=<folder>`), clang and `ld.lld` (for the unit's ARM code); `sh app/test.sh out` checks the result without a firmware. The published programs come from `.github/workflows/build.yml`.
 
 ## How it works
 
@@ -91,4 +103,4 @@ The firmware files are only read; the unit's writes stay in memory. `FILES` puts
 
 ## Licence
 
-GNU GPL, version 2 or (at your option) any later version; the text is in `LICENSE`. Version 2 is included because Unicorn, which the programs contain, is GPL-2.0 ([source](https://github.com/unicorn-engine/unicorn/tree/2.1.4)).
+GNU GPL, version 2 or (at your option) any later version; the text is in `LICENSE`. Version 2 is included because Unicorn, which the programs contain with the changes in `unicorn/mhi2.patch`, is GPL-2.0 ([source](https://github.com/unicorn-engine/unicorn/tree/2.1.4)).

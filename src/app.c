@@ -15,6 +15,10 @@
 #include <netinet/tcp.h>
 #include <sys/socket.h>
 #endif
+#ifdef __APPLE__
+#include <sys/mount.h>
+#include <sys/param.h>
+#endif
 #ifdef _WIN32
 #include <shellapi.h>
 #include <shlobj.h>
@@ -59,8 +63,8 @@ static void fatal(int n) { char t[80]; snprintf(t, sizeof t, "The emulator stopp
 #include "mmxemu.c"
 
 // ---- settings: one key=value per line in the data folder
-#define NS 8
-static const char *SK[NS] = { "firmware", "jar", "before", "notice", "mode", "card", "keep", "map" }; static char SV[NS][1500];
+#define NS 10
+static const char *SK[NS] = { "firmware", "jar", "before", "notice", "mode", "card", "keep", "map", "usb", "splash" }; static char SV[NS][1500];
 static char *setting(const char *k) { for (int i = 0; i < NS; i++) if (!strcmp(SK[i], k)) return SV[i]; return 0; }
 static char *in(const char *f) { static __thread char p[4][1700]; static __thread int k; k = (k + 1) & 3; snprintf(p[k], sizeof p[k], "%s/%s", dir, f); return p[k]; }
 static void read_settings(char *s) { for (char *l = strtok(s, "\r\n"); l; l = strtok(0, "\r\n")) { char *q = strchr(l, '='), *v; if (!q) continue; *q++ = 0; if ((v = setting(l))) snprintf(v, sizeof SV[0], "%s", q); } }
@@ -116,8 +120,8 @@ static int prepare(char *av, size_t z, char **v) { // makes what the start needs
   phase("preparing", "Starting the unit"); pack p; memset(&p, 0, sizeof p); int shell = !strcmp(setting("mode"), "shell");
   if (!shell) { size_t room = sizeof a_car_properties + 4096; for (int i = 0; i < nmem; i++) room += strlen(mem[i].k) + strlen(mem[i].v) + 16; char *c = malloc(room); buf own = slurp(in("car.properties")); size_t n;
     if (own.b) { c = realloc(c, room + own.n); n = own.n; memcpy(c, own.b, n); free(own.b); } else memcpy(c, a_car_properties, n = sizeof a_car_properties - 1);
-    if (*setting("map")) { char *q = strstr(c, "\nnavigation="); if (q) memcpy(q, "\n#", 2); } // the last value counts, the first one is out of the way
-    n += sprintf(c + n, "\nmemory=true\n%s", *setting("map") ? "navigation=map\n" : ""); for (int i = 0; i < nmem; i++) if (strcmp(mem[i].k, "28180695/1")) n += sprintf(c + n, "persistence.%s=%s\n", mem[i].k, mem[i].v);
+    { char *q = strstr(c, "\nnavigation="); if (q) memcpy(q, "\n#", 2); } // the last value counts, the first one is out of the way
+    n += sprintf(c + n, "\nmemory=true\nnavigation=map\nusb=out\n"); for (int i = 0; i < nmem; i++) if (strcmp(mem[i].k, "28180695/1")) n += sprintf(c + n, "persistence.%s=%s\n", mem[i].k, mem[i].v);
     if (!strcmp(setting("notice"), "1")) { char *q = strstr(c, "\npersistence.28180695/1="); if (q) { q += 24 + 23 * 2 + 1; int d = *q <= '9' ? *q - '0' : *q - 'a' + 10; d |= 2; *q = "0123456789abcdef"[d]; } } // coding byte 23, bit 1: "for your own safety" at the start
     add(&p, "/dev/shmem/car.properties", c, n); free(c); add(&p, "/dev/shmem/emu.jar", a_emu_jar, sizeof a_emu_jar - 1);
     static const char *extra[][2] = { { "jar", "/dev/shmem/ct.jar" }, { "before", "/dev/shmem/before.sh" } }; for (int i = 0; i < 2; i++) if (*setting(extra[i][0])) { buf f = slurp(setting(extra[i][0])); if (!f.b) return no("cannot read %s", setting(extra[i][0])); add(&p, extra[i][1], f.b, f.n); free(f.b); } }
@@ -185,7 +189,8 @@ static int put(sock s, const void *b, size_t n) { const char *p = b; while (n) {
 static void answer(sock s, const char *code, const char *type, const void *b, size_t n) { char h[400]; int k = snprintf(h, sizeof h, "HTTP/1.1 %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n", code, type, n); if (!put(s, h, k)) put(s, b, n); }
 static void text(sock s, const char *t) { answer(s, "200 OK", "text/plain; charset=utf-8", t, strlen(t)); }
 static int js(char *o, size_t z, const char *s) { size_t n = 0; for (; *s && n + 8 < z; s++) { uint8_t c = *s; if (c == '"' || c == '\\') { o[n++] = '\\'; o[n++] = c; } else if (c < 32) n += snprintf(o + n, z - n, "\\u%04x", c); else o[n++] = c; } o[n] = 0; return (int)n; }
-static void sendstate(sock s) { char b[24000], e[3200]; int n = 0; pthread_mutex_lock(&mu); js(e, sizeof e, note); n += snprintf(b + n, sizeof b - n, "{\"state\":\"%s\",\"note\":\"%s\",\"pid\":%d,\"seconds\":%d", state, e, (int)getpid(), started > 0 ? (int)(now() - started) : 0); pthread_mutex_unlock(&mu); for (int i = 0; i < NS; i++) { js(e, sizeof e, SV[i]); n += snprintf(b + n, sizeof b - n, ",\"%s\":\"%s\"", SK[i], e); } n += snprintf(b + n, sizeof b - n, "}"); answer(s, "200 OK", "application/json", b, n); }
+static const char *runid(void) { static char r[40]; if (!r[0]) snprintf(r, sizeof r, "%d-%.0f", (int)getpid(), now() * 1e6); return r; } // a restart keeps the process number
+static void sendstate(sock s) { char b[24000], e[3200]; int n = 0; pthread_mutex_lock(&mu); js(e, sizeof e, note); n += snprintf(b + n, sizeof b - n, "{\"state\":\"%s\",\"note\":\"%s\",\"run\":\"%s\",\"seconds\":%d", state, e, runid(), started > 0 ? (int)(now() - started) : 0); pthread_mutex_unlock(&mu); for (int i = 0; i < NS; i++) { js(e, sizeof e, SV[i]); n += snprintf(b + n, sizeof b - n, ",\"%s\":\"%s\"", SK[i], e); } n += snprintf(b + n, sizeof b - n, "}"); answer(s, "200 OK", "application/json", b, n); }
 
 // ---- the page's longer conversations (WebSocket): the unit's picture and sound, and the simulated phone's network
 static void sha1(const uint8_t *m, size_t n, uint8_t *o) { uint32_t h[5] = { 0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0 }; size_t z = (n + 72) / 64 * 64; uint8_t b[320]; memset(b, 0, sizeof b); if (z > sizeof b) return; memcpy(b, m, n); b[n] = 0x80; for (int i = 0; i < 4; i++) b[z - 1 - i] = (uint32_t)(n * 8) >> 8 * i;
@@ -197,27 +202,34 @@ static int wsget(sock s, uint8_t *b, size_t room) { for (;;) { uint8_t h[14]; if
 static uint8_t micb[1 << 17]; static uint32_t micr, micw; // 48 kHz mono 16 bit from the page
 static void avmic(uint8_t *d, uint32_t rate, uint32_t ch, uint32_t n) { int16_t *o = (int16_t *)d; if (!rate || !ch) return; uint32_t f = n / 2 / ch, w = __atomic_load_n(&micw, __ATOMIC_ACQUIRE); static double at; uint32_t have = (w - micr) / 2; if (have > 24000) { micr = w - 9600; have = 4800; }
   for (uint32_t i = 0; i < f; i++) { int16_t v = 0; if (have > (uint32_t)at) memcpy(&v, micb + ((micr + 2 * (uint32_t)at) & (sizeof micb - 1)), 2); for (uint32_t c = 0; c < ch; c++) o[i * ch + c] = v; at += 48000.0 / rate; } uint32_t used = (uint32_t)at; if (used > have) used = have; micr += 2 * used; at -= (uint32_t)at; }
+static void handset(sock s, uint8_t *b, size_t room);
 static void talk(sock s, const char *what) { static uint8_t dummy; (void)dummy; size_t room = 4u << 20; uint8_t *b = malloc(room);
   if (!strcmp(what, "av")) { uint64_t at = __atomic_load_n(&avt, __ATOMIC_ACQUIRE); while (avb) { uint64_t t = __atomic_load_n(&avt, __ATOMIC_ACQUIRE); if (t - at > AVN) break; // the page fell behind: it asks again and starts afresh
       while (at < t) { uint8_t h[16]; for (int i = 0; i < 16; i++) h[i] = avb[(at + i) % AVN]; uint32_t n = le(h + 12, 4) + 16; if (n > room) goto out; for (uint32_t i = 0; i < n;) { uint32_t o = (at + i) % AVN, m = n - i < AVN - o ? n - i : AVN - o; memcpy(b + i, avb + o, m); i += m; } if (__atomic_load_n(&avt, __ATOMIC_ACQUIRE) - at > AVN) goto out; if (wsput(s, b, n)) goto out; at += n; }
       npoll p = { s, POLLIN, 0 }; if (npolls(&p, 1, 4) > 0) { int n = wsget(s, b, room); if (n < 0) break; if (n > 1) { uint32_t w = micw; for (int i = 0; i < (n & ~1); i++) micb[(w + i) & (sizeof micb - 1)] = b[i]; __atomic_store_n(&micw, w + (n & ~1), __ATOMIC_RELEASE); } } } }
+  else if (!strcmp(what, "handset")) handset(s, b, room);
   else if (!strncmp(what, "tcp/", 4)) { int port = nethere(0, atoi(what + 4)); struct sockaddr_in a; memset(&a, 0, sizeof a); a.sin_family = AF_INET; a.sin_port = htons(port); a.sin_addr.s_addr = htonl(INADDR_LOOPBACK); sock t = port > 0 ? socket(AF_INET, SOCK_STREAM, 0) : BAD; int y = 1;
     if (t != BAD && !connect(t, (void *)&a, sizeof a)) { setsockopt(t, IPPROTO_TCP, TCP_NODELAY, (void *)&y, sizeof y); for (;;) { npoll p[2] = { { s, POLLIN, 0 }, { t, POLLIN, 0 } }; if (npolls(p, 2, 1000) < 0) break; if (p[0].revents) { int n = wsget(s, b, room); if (n < 0 || put(t, b, n)) break; } if (p[1].revents) { int n = recv(t, (char *)b, 65536, 0); if (n <= 0 || wsput(s, b, n)) break; } } } if (t != BAD) shut(t); }
   else if (!strcmp(what, "udp")) { struct sockaddr_in a; memset(&a, 0, sizeof a); a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(INADDR_LOOPBACK); sock t = socket(AF_INET, SOCK_DGRAM, 0); socklen z = sizeof a; if (t != BAD && !bind(t, (void *)&a, sizeof a) && !getsockname(t, (void *)&a, &z)) { b[0] = ntohs(a.sin_port) >> 8; b[1] = ntohs(a.sin_port); wsput(s, b, 2); // first the port, then messages of port + data
         for (;;) { npoll p[2] = { { s, POLLIN, 0 }, { t, POLLIN, 0 } }; if (npolls(p, 2, 1000) < 0) break; if (p[0].revents) { int n = wsget(s, b, room); if (n < 2) break; int q = nethere(1, b[0] << 8 | b[1]); struct sockaddr_in o = a; o.sin_port = htons(q > 0 ? q : b[0] << 8 | b[1]); sendto(t, (char *)b + 2, n - 2, 0, (void *)&o, sizeof o); } if (p[1].revents) { struct sockaddr_in f; socklen fz = sizeof f; int n = recvfrom(t, (char *)b + 2, 65536, 0, (void *)&f, &fz); if (n >= 0) { int q = ntohs(f.sin_port); b[0] = q >> 8; b[1] = q; if (wsput(s, b, n + 2)) break; } } } } if (t != BAD) shut(t); }
 out: free(b); }
 
+#include "real.h"
+#include "phone.h"
+
 static void *serve(void *x) { sock s = (sock)(intptr_t)x; char *r = calloc(1, 70001); size_t n = 0, body = 0, want = 0; char *b = 0;
   while (n < 70000) { int k = recv(s, r + n, (int)(70000 - n), 0); if (k <= 0) break; n += k; r[n] = 0; if (!b && (b = strstr(r, "\r\n\r\n"))) { b += 4; for (char *l = r; l < b; l = strstr(l, "\r\n") + 2) if (!strncasecmp(l, "Content-Length:", 15)) want = strtoul(l + 15, 0, 10); if (want > 60000) break; } if (b && (body = n - (b - r)) >= want) break; }
   if (!b || body < want) goto end;
-  char host[80] = "", k[40] = "", what[128] = "", wk[60] = "", org[80] = ""; int post = !strncmp(r, "POST ", 5); if (!post && strncmp(r, "GET ", 4)) goto end; sscanf(r + (post ? 5 : 4), "%127[^ \r\n]", what);
-  for (char *l = strstr(r, "\r\n") + 2; l < b - 2; l = strstr(l, "\r\n") + 2) { if (!strncasecmp(l, "Host:", 5)) sscanf(l + 5, " %79[^\r\n ]", host); if (!strncasecmp(l, "X-Key:", 6)) sscanf(l + 6, " %39[^\r\n ]", k); if (!strncasecmp(l, "Sec-WebSocket-Key:", 18)) sscanf(l + 18, " %59[^\r\n ]", wk); if (!strncasecmp(l, "Origin:", 7)) sscanf(l + 7, " %79[^\r\n ]", org); }
+  char host[80] = "", k[40] = "", what[128] = "", wk[60] = "", org[80] = "", rg[60] = ""; int post = !strncmp(r, "POST ", 5); if (!post && strncmp(r, "GET ", 4)) goto end; sscanf(r + (post ? 5 : 4), "%127[^ \r\n]", what);
+  for (char *l = strstr(r, "\r\n") + 2; l < b - 2; l = strstr(l, "\r\n") + 2) { if (!strncasecmp(l, "Host:", 5)) sscanf(l + 5, " %79[^\r\n ]", host); if (!strncasecmp(l, "X-Key:", 6)) sscanf(l + 6, " %39[^\r\n ]", k); if (!strncasecmp(l, "Sec-WebSocket-Key:", 18)) sscanf(l + 18, " %59[^\r\n ]", wk); if (!strncasecmp(l, "Origin:", 7)) sscanf(l + 7, " %79[^\r\n ]", org); if (!strncasecmp(l, "Range:", 6)) sscanf(l + 6, " %59[^\r\n ]", rg); }
   char h1[40], h2[40]; snprintf(h1, sizeof h1, "127.0.0.1:%d", port); snprintf(h2, sizeof h2, "localhost:%d", port);
   if (strcmp(host, h1) && strcmp(host, h2)) { answer(s, "403 Forbidden", "text/plain", "no", 2); goto end; } // other sites' pages must not reach the unit
   if (!strcmp(what, "/")) { const char *p = (const char *)a_page_html, *q = strstr(p, "@KEY@"); size_t z = sizeof a_page_html + 40; char *o = malloc(z); int m = snprintf(o, z, "%.*s%s%s", (int)(q - p), p, key, q + 5); answer(s, "200 OK", "text/html; charset=utf-8", o, m); free(o); goto end; }
   if (!strncmp(what, "/ws/", 4)) { size_t kl = strlen(key); if (!*wk || strncmp(what + 4, key, kl) || what[4 + kl] != '/' || (*org && strncmp(org, "http://127.0.0.1:", 17) && strncmp(org, "http://localhost:", 17))) { answer(s, "403 Forbidden", "text/plain", "no", 2); goto end; } // the key is in the address, browsers send no own headers here
     char t[120], a[40]; uint8_t d[20]; static const char *B = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"; int n1 = snprintf(t, sizeof t, "%s258EAFA5-E914-47DA-95CA-C5AB0DC85B11", wk), o = 0; sha1((uint8_t *)t, n1, d); for (int i = 0; i < 21; i += 3) { uint32_t v = d[i] << 16 | (i + 1 < 20 ? d[i + 1] : 0) << 8 | (i + 2 < 20 ? d[i + 2] : 0); a[o++] = B[v >> 18]; a[o++] = B[v >> 12 & 63]; a[o++] = B[v >> 6 & 63]; a[o++] = i + 2 < 20 ? B[v & 63] : '='; } a[o] = 0;
     char h[300]; int m = snprintf(h, sizeof h, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n", a); int y = 1; setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (void *)&y, sizeof y); if (!put(s, h, m)) talk(s, what + 5 + kl); goto end; }
+  if (!strncmp(what, "/usb/", 5)) { size_t kl = strlen(key); if (strncmp(what + 5, key, kl) || what[5 + kl] != '/') answer(s, "403 Forbidden", "text/plain", "no", 2); else sendtune(s, atoi(what + 6 + kl), rg); goto end; } // for the player, which sends no own headers either
+  if (!strcmp(what, "/real.js")) { answer(s, "200 OK", "text/javascript; charset=utf-8", a_real_js, sizeof a_real_js - 1); goto end; }
   if (!strcmp(what, "/phone.js")) { answer(s, "200 OK", "text/javascript; charset=utf-8", a_phone_js, sizeof a_phone_js - 1); goto end; }
   if (!strcmp(what, "/media.js")) { answer(s, "200 OK", "text/javascript; charset=utf-8", a_media_js, sizeof a_media_js - 1); goto end; }
   if (!strcmp(what, "/carplay.js")) { answer(s, "200 OK", "text/javascript; charset=utf-8", a_carplay_js, sizeof a_carplay_js - 1); goto end; }
@@ -229,9 +241,14 @@ static void *serve(void *x) { sock s = (sock)(intptr_t)x; char *r = calloc(1, 70
   else if (!strcmp(what, "/api/tape")) { uint32_t e = 0; for (int i = 0; i < 200 && (e = __atomic_load_n(&tapeok, __ATOMIC_ACQUIRE)) <= from; i++) nap(5000); if (e <= from || !tape) answer(s, "200 OK", "application/octet-stream", "", 0); else answer(s, "200 OK", "application/octet-stream", tape + from, e - from > 4u << 20 ? 4u << 20 : e - from); }
   else if (!strcmp(what, "/api/log")) { pthread_mutex_lock(&mu); if (from < lbase) from = lbase; size_t at = from - lbase, z = at < ln ? ln - at : 0; if (z > 1u << 20) { at += z - (1u << 20); z = 1u << 20; } char *o = malloc(z + 32); int m = snprintf(o, 32, "%llu\n", (unsigned long long)(lbase + ln)); memcpy(o + m, lg + at, z); pthread_mutex_unlock(&mu); answer(s, "200 OK", "text/plain; charset=utf-8", o, m + z); free(o); }
   else if (!strcmp(what, "/api/map")) { buf f = slurp(setting("map")); if (f.b) { answer(s, "200 OK", "application/octet-stream", f.b, f.n); free(f.b); } else answer(s, "404 Not Found", "text/plain", "no", 2); }
+  else if (!strcmp(what, "/api/drives")) senddrives(s);
+  else if (!strcmp(what, "/api/usb")) sendmusic(s, b, want);
+  else if (!strcmp(what, "/api/splash")) sendsplash(s);
+  else if (!strcmp(what, "/api/stations")) { if (post) { spit(in("stations"), b, want); text(s, "ok"); } else { buf f = slurp(in("stations")); answer(s, "200 OK", "text/plain; charset=utf-8", f.b ? (char *)f.b : "", f.b ? f.n : 0); free(f.b); } }
   else if (!post) answer(s, "404 Not Found", "text/plain", "no", 2);
   else if (!strcmp(what, "/api/do")) { command(b, want); text(s, "ok"); }
   else if (!strcmp(what, "/api/start")) { char *c = malloc(want + 1); memcpy(c, b, want); c[want] = 0; pthread_mutex_lock(&mu); read_settings(c); int idle = !strcmp(state, "idle"), busy = !strcmp(state, "preparing"); pthread_mutex_unlock(&mu); free(c); save_settings(); text(s, "ok"); if (idle) go(); else if (!busy) detach(again1); }
+  else if (!strcmp(what, "/api/set")) { char *c = malloc(want + 1); memcpy(c, b, want); c[want] = 0; pthread_mutex_lock(&mu); read_settings(c); pthread_mutex_unlock(&mu); free(c); save_settings(); text(s, "ok"); } // for the next start, and for what can change while it runs
   else if (!strcmp(what, "/api/stop")) { text(s, "ok"); detach(again0); }
   else if (!strcmp(what, "/api/forget")) { pthread_mutex_lock(&mu); nmem = memdirty = 0; pthread_mutex_unlock(&mu); spit(in("memory"), "", 0); text(s, "ok"); }
   else if (!strcmp(what, "/api/reset")) { free(dirty); dirty = 0; unlink(in("unit")); text(s, "ok"); } // the unit's storage as in the update again, from the next start

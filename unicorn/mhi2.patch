@@ -1,0 +1,372 @@
+diff -ru a/include/uc_priv.h b/include/uc_priv.h
+--- a/include/uc_priv.h	2025-09-10 02:38:25
++++ b/include/uc_priv.h	2026-12-26 01:53:27
+@@ -366,6 +366,8 @@
+     // hook to count number of instructions for uc_emu_start()
+     uc_hook count_hook;
+ 
++    uc_cb_budget_t budget_spent; // MHI2: asked when the block budget is used up
++    void *budget_data;
+     size_t emu_counter; // current counter of uc_emu_start()
+     size_t emu_count;   // save counter of uc_emu_start()
+ 
+diff -ru a/include/unicorn/unicorn.h b/include/unicorn/unicorn.h
+--- a/include/unicorn/unicorn.h	2025-09-10 02:38:25
++++ b/include/unicorn/unicorn.h	2026-12-26 01:53:27
+@@ -1279,6 +1279,23 @@
+ uc_err uc_free(void *mem);
+ 
+ /*
++ MHI2 emulator: a block budget in place of UC_HOOK_BLOCK.
++
++ The translated code counts *@left down by one per block, without calling
++ anything. Set it before uc_emu_start(), to at most 0x7000. When it is used up
++ (below zero), @spent is called before each block and may call uc_emu_stop().
++ While a budget is set, a stop asked for by a memory access takes effect at the
++ start of the next block, not right after the access, and on ARM undefined
++ instructions, system calls and aborts enter the guest's own handlers at once,
++ as on the real processor, without UC_HOOK_INTR.
++*/
++#define UC_HAS_BUDGET 1
++typedef void (*uc_cb_budget_t)(uc_engine *uc, void *user_data);
++UNICORN_EXPORT
++uc_err uc_budget(uc_engine *uc, uc_cb_budget_t spent, void *user_data,
++                 int16_t **left);
++
++/*
+  Save a copy of the internal CPU context.
+  This API should be used to efficiently make or update a saved copy of the
+  internal CPU state.
+diff -ru a/qemu/accel/tcg/cpu-exec.c b/qemu/accel/tcg/cpu-exec.c
+--- a/qemu/accel/tcg/cpu-exec.c	2025-09-10 02:38:25
++++ b/qemu/accel/tcg/cpu-exec.c	2026-12-26 01:53:27
+@@ -341,6 +341,14 @@
+ 
+     // printf(">> exception index = %u\n", cpu->exception_index); qq
+ 
++#ifdef TARGET_ARM
++    if (uc->budget_spent && cpu->exception_index >= EXCP_UDEF &&
++        cpu->exception_index <= EXCP_DATA_ABORT) {
++        CPU_GET_CLASS(cpu)->do_interrupt(cpu);
++        cpu->exception_index = -1;
++        return false;
++    }
++#endif
+     if (cpu->uc->stop_interrupt && cpu->uc->stop_interrupt(cpu->uc, cpu->exception_index)) {
+         // Unicorn: call registered invalid instruction callbacks
+         catched = false;
+@@ -440,7 +448,9 @@
+      * Ensure zeroing happens before reading cpu->exit_request or
+      * cpu->interrupt_request (see also smp_wmb in cpu_exit())
+      */
+-    cpu_neg(cpu)->icount_decr.u16.high = 0;
++    cpu_neg(cpu)->icount_decr.u32 = cpu->uc->budget_spent ?
++        (int32_t)(int16_t)cpu_neg(cpu)->icount_decr.u16.low :
++        cpu_neg(cpu)->icount_decr.u16.low;
+ 
+     if (unlikely(cpu->interrupt_request)) {
+         int interrupt_request;
+@@ -523,7 +533,7 @@
+ 
+     *last_tb = NULL;
+     insns_left = cpu_neg(cpu)->icount_decr.u32;
+-    if (insns_left < 0) {
++    if (insns_left < 0 || cpu->uc->budget_spent) {
+         /* Something asked us to stop executing chained TBs; just
+          * continue round the main loop. Whatever requested the exit
+          * will also have set something else (eg exit_request or
+diff -ru a/qemu/accel/tcg/cputlb.c b/qemu/accel/tcg/cputlb.c
+--- a/qemu/accel/tcg/cputlb.c	2025-09-10 02:38:25
++++ b/qemu/accel/tcg/cputlb.c	2026-12-26 01:53:27
+@@ -614,8 +614,12 @@
+    can be detected */
+ void tlb_protect_code(struct uc_struct *uc, ram_addr_t ram_addr)
+ {
+-    cpu_physical_memory_test_and_clear_dirty(ram_addr, TARGET_PAGE_SIZE,
+-                                             DIRTY_MEMORY_CODE);
++    /* MHI2: by host address, so that every virtual address of the page is
++       covered. Called when the page gets its first block. */
++    tlb_reset_dirty(uc->cpu,
++                    (ram_addr_t)(uintptr_t)qemu_map_ram_ptr(uc, NULL,
++                                                            ram_addr & TARGET_PAGE_MASK),
++                    TARGET_PAGE_SIZE);
+ }
+ 
+ /* update the TLB so that writes in physical page 'phys_addr' are no longer
+@@ -1196,11 +1200,14 @@
+     ram_addr_t ram_addr = mem_vaddr + iotlbentry->addr;
+     MemoryRegion *mr = cpu->uc->memory_mapping(cpu->uc, tlbe->paddr | (mem_vaddr & ~TARGET_PAGE_MASK));
+ 
+-    if (mr && (mr->perms & UC_PROT_EXEC) != 0) {
++    bool code = tb_page_has_code(cpu->uc, ram_addr);
++
++    if (code) {
+         struct page_collection *pages
+             = page_collection_lock(cpu->uc, ram_addr, ram_addr + size);
+         tb_invalidate_phys_page_fast(cpu->uc, pages, ram_addr, size, retaddr);
+         page_collection_unlock(pages);
++        code = tb_page_has_code(cpu->uc, ram_addr);
+     }
+ 
+     /* For exec pages, this is cleared in tb_gen_code. */
+@@ -1209,8 +1216,9 @@
+     // - or doing snapshot
+     // , then never clean the tlb
+     if (!(!mr || (tlbe->addr_write != -1 && mr->priority < cpu->uc->snapshot_level)) &&
+-            !(tlbe->addr_code != -1) &&
+-            !uc_mem_hook_installed(cpu->uc, tlbe->paddr | (mem_vaddr & ~TARGET_PAGE_MASK))) {
++            !code &&
++            (cpu->uc->budget_spent ? !HOOK_EXISTS(cpu->uc, UC_HOOK_MEM_WRITE) :
++             !uc_mem_hook_installed(cpu->uc, tlbe->paddr | (mem_vaddr & ~TARGET_PAGE_MASK)))) {
+         tlb_set_dirty(cpu, mem_vaddr);
+     }
+ }
+@@ -2188,6 +2196,15 @@
+             entry = tlb_entry(env, mmu_idx, addr);
+         }
+         tlb_addr = tlb_addr_write(entry) & ~TLB_INVALID_MASK;
++    }
++
++    // MHI2: no hooks and snapshots to look after, only code to protect
++    if (uc->budget_spent && (tlb_addr & ~TARGET_PAGE_MASK) == TLB_NOTDIRTY &&
++        (addr & (size - 1)) == 0 && !uc->snapshot_level && !uc->size_recur_mem &&
++        !HOOK_EXISTS(uc, UC_HOOK_MEM_WRITE) &&
++        tb_write_beside_code(uc, addr + env_tlb(env)->d[mmu_idx].iotlb[index].addr, size)) {
++        store_memop((void *)((uintptr_t)addr + entry->addend), val, op);
++        return;
+     }
+ 
+     // Load the latest memory mapping.
+diff -ru a/qemu/accel/tcg/tcg-runtime.c b/qemu/accel/tcg/tcg-runtime.c
+--- a/qemu/accel/tcg/tcg-runtime.c	2025-09-10 02:38:25
++++ b/qemu/accel/tcg/tcg-runtime.c	2026-12-26 01:53:27
+@@ -185,4 +185,20 @@
+             cpu_loop_exit_restore(uc->cpu, GETPC());
+         }
+     }
+-}
+\ No newline at end of file
++}
++
++/* Before a block, once the budget is used up or a stop was asked for: must we leave? */
++uint32_t HELPER(budget_spent)(void *p)
++{
++    uc_engine *uc = p;
++
++    if (!uc->cpu->tcg_exit_req) {
++        JIT_CALLBACK_GUARD(uc->budget_spent(uc, uc->budget_data));
++    }
++    if (!uc->cpu->tcg_exit_req) {
++        return 0;
++    }
++    /* This block did not run */
++    uc->cpu->icount_decr_ptr->u16.low++;
++    return 1;
++}
+diff -ru a/qemu/accel/tcg/tcg-runtime.h b/qemu/accel/tcg/tcg-runtime.h
+--- a/qemu/accel/tcg/tcg-runtime.h	2025-09-10 02:38:25
++++ b/qemu/accel/tcg/tcg-runtime.h	2026-12-26 01:53:27
+@@ -260,4 +260,5 @@
+ 
+ DEF_HELPER_FLAGS_5(gvec_bitsel, TCG_CALL_NO_RWG, void, ptr, ptr, ptr, ptr, i32)
+ 
+-DEF_HELPER_2(check_exit_request, void, ptr, i32)
+\ No newline at end of file
++DEF_HELPER_2(check_exit_request, void, ptr, i32)
++DEF_HELPER_1(budget_spent, i32, ptr)
+diff -ru a/qemu/accel/tcg/translate-all.c b/qemu/accel/tcg/translate-all.c
+--- a/qemu/accel/tcg/translate-all.c	2025-09-10 02:38:25
++++ b/qemu/accel/tcg/translate-all.c	2026-12-26 01:53:27
+@@ -2050,6 +2050,25 @@
+     }
+ }
+ 
++/* MHI2: is this write known to touch no translated code, on a page that has some? */
++bool tb_write_beside_code(struct uc_struct *uc, tb_page_addr_t addr, unsigned size)
++{
++    PageDesc *p = page_find(uc, addr >> TARGET_PAGE_BITS);
++    unsigned nr = addr & ~TARGET_PAGE_MASK;
++
++    return p && p->code_bitmap &&
++           !((p->code_bitmap[BIT_WORD(nr)] >> (nr & (BITS_PER_LONG - 1))) &
++             ((1u << size) - 1));
++}
++
++/* MHI2: does this page of memory hold translated code? */
++bool tb_page_has_code(struct uc_struct *uc, tb_page_addr_t addr)
++{
++    PageDesc *p = page_find(uc, addr >> TARGET_PAGE_BITS);
++
++    return p && p->first_tb != (uintptr_t)NULL;
++}
++
+ /* user-mode: call with mmap_lock held */
+ void tb_check_watchpoint(CPUState *cpu, uintptr_t retaddr)
+ {
+diff -ru a/qemu/include/exec/exec-all.h b/qemu/include/exec/exec-all.h
+--- a/qemu/include/exec/exec-all.h	2025-09-10 02:38:25
++++ b/qemu/include/exec/exec-all.h	2026-12-26 01:53:27
+@@ -463,6 +463,8 @@
+ tb_page_addr_t get_page_addr_code_hostp(CPUArchState *env, target_ulong addr,
+                                         void **hostp);
+ 
++bool tb_write_beside_code(struct uc_struct *uc, tb_page_addr_t addr, unsigned size);
++bool tb_page_has_code(struct uc_struct *uc, tb_page_addr_t addr);
+ void tlb_reset_dirty(CPUState *cpu, ram_addr_t start1, ram_addr_t length);
+ void tlb_reset_dirty_by_vaddr(CPUState *cpu, target_ulong start1, target_ulong length);
+ void tlb_set_dirty(CPUState *cpu, target_ulong vaddr);
+diff -ru a/qemu/include/exec/gen-icount.h b/qemu/include/exec/gen-icount.h
+--- a/qemu/include/exec/gen-icount.h	2025-09-10 02:38:25
++++ b/qemu/include/exec/gen-icount.h	2026-12-26 01:53:27
+@@ -32,6 +32,23 @@
+ 
+ static inline void gen_tb_start(TCGContext *tcg_ctx, TranslationBlock *tb)
+ {
++#ifdef TARGET_ARM
++    if (tcg_ctx->uc->budget_spent) {
++        TCGv_i32 left = tcg_temp_new_i32(tcg_ctx);
++        int32_t at = (int32_t)offsetof(ArchCPU, neg.icount_decr.u32) -
++                     (int32_t)offsetof(ArchCPU, env);
++
++        tcg_ctx->budget_empty = gen_new_label(tcg_ctx);
++        tcg_ctx->budget_ok = gen_new_label(tcg_ctx);
++        tcg_gen_ld_i32(tcg_ctx, left, tcg_ctx->cpu_env, at);
++        tcg_gen_subi_i32(tcg_ctx, left, left, 1);
++        tcg_gen_st_i32(tcg_ctx, left, tcg_ctx->cpu_env, at);
++        tcg_gen_brcondi_i32(tcg_ctx, TCG_COND_LT, left, 0, tcg_ctx->budget_empty);
++        tcg_temp_free_i32(tcg_ctx, left);
++        gen_set_label(tcg_ctx, tcg_ctx->budget_ok);
++        return;
++    }
++#endif
+     TCGv_ptr puc = tcg_const_ptr(tcg_ctx, tcg_ctx->uc);
+     TCGv_i32 tmp = tcg_const_i32(tcg_ctx, 0);
+     // Unicorn:
+@@ -57,6 +74,21 @@
+         tcg_set_insn_param(tcg_ctx->icount_start_insn, 1, num_insns);
+     }
+ 
++#ifdef TARGET_ARM
++    if (tcg_ctx->budget_empty) {
++        TCGv_ptr puc;
++        TCGv_i32 stop;
++
++        gen_set_label(tcg_ctx, tcg_ctx->budget_empty);
++        puc = tcg_const_ptr(tcg_ctx, tcg_ctx->uc);
++        stop = tcg_temp_new_i32(tcg_ctx);
++        gen_helper_budget_spent(tcg_ctx, stop, puc);
++        tcg_gen_brcondi_i32(tcg_ctx, TCG_COND_EQ, stop, 0, tcg_ctx->budget_ok);
++        tcg_temp_free_i32(tcg_ctx, stop);
++        tcg_temp_free_ptr(tcg_ctx, puc);
++        tcg_ctx->budget_empty = NULL;
++    }
++#endif
+     tcg_gen_exit_tb(tcg_ctx, tb, TB_EXIT_REQUESTED);
+ }
+ 
+diff -ru a/qemu/include/tcg/tcg.h b/qemu/include/tcg/tcg.h
+--- a/qemu/include/tcg/tcg.h	2025-09-10 02:38:25
++++ b/qemu/include/tcg/tcg.h	2026-12-26 01:53:27
+@@ -616,6 +616,7 @@
+     uint8_t *pool_cur, *pool_end;
+     TCGPool *pool_first, *pool_current, *pool_first_large;
+     int nb_labels;
++    TCGLabel *budget_empty, *budget_ok; // MHI2: see gen-icount.h
+     int nb_globals;
+     int nb_temps;
+     int nb_indirects;
+diff -ru a/qemu/tcg/tcg-op.c b/qemu/tcg/tcg-op.c
+--- a/qemu/tcg/tcg-op.c	2025-09-10 02:38:25
++++ b/qemu/tcg/tcg-op.c	2026-12-26 01:53:27
+@@ -2883,6 +2883,14 @@
+     }
+ }
+ 
++// MHI2: with a block budget the start of the next block notices it
++static inline void check_exit_after_access(TCGContext *tcg_ctx)
++{
++    if (!tcg_ctx->uc->budget_spent) {
++        check_exit_request(tcg_ctx);
++    }
++}
++
+ void tcg_gen_qemu_ld_i32(TCGContext *tcg_ctx, TCGv_i32 val, TCGv addr, TCGArg idx, MemOp memop)
+ {
+     MemOp orig_memop;
+@@ -2917,7 +2925,7 @@
+         }
+     }
+ 
+-    check_exit_request(tcg_ctx);
++    check_exit_after_access(tcg_ctx);
+ }
+ 
+ void tcg_gen_qemu_st_i32(TCGContext *tcg_ctx, TCGv_i32 val, TCGv addr, TCGArg idx, MemOp memop)
+@@ -2952,7 +2960,7 @@
+         tcg_temp_free_i32(tcg_ctx, swap);
+     }
+ 
+-    check_exit_request(tcg_ctx);
++    check_exit_after_access(tcg_ctx);
+ }
+ 
+ void tcg_gen_qemu_ld_i64(TCGContext *tcg_ctx, TCGv_i64 val, TCGv addr, TCGArg idx, MemOp memop)
+@@ -2967,7 +2975,7 @@
+         } else {
+             tcg_gen_movi_i32(tcg_ctx, TCGV_HIGH(tcg_ctx, val), 0);
+         }
+-        check_exit_request(tcg_ctx);
++        check_exit_after_access(tcg_ctx);
+         return;
+     }
+ #endif
+@@ -3009,7 +3017,7 @@
+             g_assert_not_reached();
+         }
+     }
+-    check_exit_request(tcg_ctx);
++    check_exit_after_access(tcg_ctx);
+ }
+ 
+ void tcg_gen_qemu_st_i64(TCGContext *tcg_ctx, TCGv_i64 val, TCGv addr, TCGArg idx, MemOp memop)
+@@ -3019,7 +3027,7 @@
+ #if TCG_TARGET_REG_BITS == 32
+     if ((memop & MO_SIZE) < MO_64) {
+         tcg_gen_qemu_st_i32(tcg_ctx, TCGV_LOW(tcg_ctx, val), addr, idx, memop);
+-        check_exit_request(tcg_ctx);
++        check_exit_after_access(tcg_ctx);
+         return;
+     }
+ #endif
+@@ -3055,7 +3063,7 @@
+     if (swap) {
+         tcg_temp_free_i64(tcg_ctx, swap);
+     }
+-    check_exit_request(tcg_ctx);
++    check_exit_after_access(tcg_ctx);
+ }
+ 
+ static void tcg_gen_ext_i32(TCGContext *tcg_ctx, TCGv_i32 ret, TCGv_i32 val, MemOp opc)
+diff -ru a/uc.c b/uc.c
+--- a/uc.c	2025-09-10 02:38:25
++++ b/uc.c	2026-12-26 01:53:27
+@@ -3041,6 +3041,19 @@
+     return UC_ERR_OK;
+ }
+ 
++UNICORN_EXPORT
++uc_err uc_budget(uc_engine *uc, uc_cb_budget_t spent, void *user_data,
++                 int16_t **left)
++{
++    UC_INIT(uc);
++    uc->budget_spent = spent;
++    uc->budget_data = user_data;
++    *left = (int16_t *)&uc->cpu->icount_decr_ptr->u16.low;
++    uc->tb_flush(uc); // code translated until now checks differently
++    restore_jit_state(uc);
++    return UC_ERR_OK;
++}
++
+ #ifdef UNICORN_TRACER
+ uc_tracer *get_tracer()
+ {

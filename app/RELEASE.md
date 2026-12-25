@@ -1,5 +1,18 @@
 The emulator as a program with a window, for Mac (Apple silicon and Intel), Windows and Linux. Unpack, open, choose the MHI2 update package you downloaded (`.7z` or `.zip`), press Start.
 
+New in 1.3: your own devices, and buttons that answer.
+
+- **Real USB sticks**: plug one in and the unit lists and plays the music on it, with titles; pull it out and the source is gone
+- **Real SD cards** can be chosen at the start; they are only read
+- **Real radio stations**: find your local ones and hear their internet streams on their frequencies
+- **Your own phone for calls, on a Mac**, over the Mac's Bluetooth: calls on the unit's screen, answered, ended and dialled there. New, and tested only with a stand-in for the phone so far: reports are welcome. CarPlay with a real iPhone does not work, because it needs a genuine Apple chip in the unit
+- **Restart, Stop and Quit** show at once what they do. In 1.2 the page kept the old, frozen picture, so they seemed dead and Home and Menu too
+- **Home** no longer stays on "Starting navigation…"
+- **The number keypad** works; before, it took no digits
+- **Start picture** from a `splash.canim` file of yours
+- **Smoother**: a swipe reacts in about 20 to 30 ms (68 to 340 before) and draws about half as many pictures again. Pauses of about a second can still happen in the middle of one
+- The unit no longer comes up in Arabic by chance
+
 New in 1.2:
 
 - **Opens the update package as you downloaded it**: one `.7z` or `.zip` file, or the first part `.001`. It is unpacked once and checked. RAR and password-protected packages: unpack them yourself and choose the folder

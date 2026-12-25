@@ -15,12 +15,12 @@ die() { echo "$*" >&2; exit 1; }
 img() { set -- "$FW/$1"/*/default/"$2"; [ -f "$1" ] || die "missing $1 (set FW)"; echo "$1"; }
 case $mode in prepare|shell|run|java|loadall|hmi) ;; *) sed -n '2,12p' "$here/emu.sh"; exit 2;; esac
 UC="${UNICORN:-$(python3 -c 'import unicorn,os;print(os.path.dirname(unicorn.__file__))' 2>/dev/null || true)}"
-[ -f "$UC/lib/libunicorn.2.dylib" ] || die "need Unicorn 2.1 (Python package 'unicorn'): set UNICORN=<its folder>"
+UL="$UC/lib/libunicorn.a"; [ -f "$UL" ] || UL="$UC/lib/libunicorn.2.dylib"; [ -f "$UL" ] || die "need Unicorn 2.1 (Python package 'unicorn'): set UNICORN=<its folder>"
 app=$(img app app.img); efs=$(img efs-sys efs-system.img); s1=$(img mifs-stage1 mifs-stage1.img); s2=$(img mifs-stage2 mifs-stage2.img)
 mkdir -p "$T"
 newer() { t=$1; shift; [ -f "$t" ] || return 0; for f in "$@"; do [ "$f" -nt "$t" ] && return 0; done; return 1; }
-newer "$T/mmxemu" "$here/src/mmxemu.c" "$here/src/emmc.h" "$here/src/nor.h" "$here/src/net.h" "$here/src/av.h" "$here/src/card.h" "$here/src/os.h" &&
-  cc -O2 -Wall -Wno-unused -I"$UC/include" "$here/src/mmxemu.c" -o "$T/mmxemu" "$UC/lib/libunicorn.2.dylib" -Wl,-rpath,"$UC/lib"
+newer "$T/mmxemu" "$here/src/mmxemu.c" "$here/src/emmc.h" "$here/src/nor.h" "$here/src/net.h" "$here/src/av.h" "$here/src/card.h" "$here/src/os.h" "$UL" &&
+  cc -O2 -Wall -Wno-unused -I"$UC/include" "$here/src/mmxemu.c" -o "$T/mmxemu" "$UL" -Wl,-rpath,"$UC/lib"
 newer "$T/glreplay" "$here/src/glreplay.c" && cc -O2 -Wall "$here/src/glreplay.c" -o "$T/glreplay" -framework OpenGL -lz
 if [ "$mode" = prepare ] || newer "$T/boot.ifs" "$s1" "$s2" "$here/guest/boot.sh"; then
   cc -O2 -Wall "$here/tools/unlzoz.c" -o "$T/unlzoz"; "$T/unlzoz" "$s2" "$T/stage2.ifs"
