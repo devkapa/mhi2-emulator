@@ -31,6 +31,7 @@ esac
 U
 ln -sP $C/libbtradio.so /lib/libb.so.3; BTRADIO_MAKE=$C/btstack LD_PRELOAD=$C/libbtradio.so /bin/sleep 0
 chmod 755 $C/btstack $C/uaputl; ln -sP $C/uaputl /mnt/app/armle/sbin/uaputl; ln -sP $C/btstack /eso/bin/apps/btstack
+# (a file bt.late holds it back until it is removed: in the car Bluetooth starts about 3 s after the HMI's lsd.sh)
 # the unit's launcher: starts btstack, or what lies in the customer folder instead of it, and again whenever it ends
-( while :; do B=/eso/bin/PhoneCustomer/btstack; [ -x $B ] || B=/eso/bin/apps/btstack; $B btstack 10; sleep 3; done ) &
+( while [ -f $C/bt.late ]; do sleep 0.2; done; while :; do B=/eso/bin/PhoneCustomer/btstack; [ -x $B ] || B=/eso/bin/apps/btstack; $B btstack 10; sleep 3; done ) &
 [ -b /dev/mnand0t12 ] && mount -t dos -o fsi=update,exe=all,ro,sfn=windows,codepage=cp850,hidden=dot /dev/mnand0t12 /fs/sda0   # the SD card, if there is one, with the options of the unit's /etc/mcd.mnt
