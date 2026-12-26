@@ -3,6 +3,8 @@ C=/dev/shmem
 [ -d /mnt/ota ] || ln -Ps /dev/shmem /mnt/ota   # a partition of its own on the unit; here it lasts as long as the run
 sed -e 's#^Bundle.Activator.1 .*#Bundle.Activator.1 = emu.Car#;s#^Bundle.Activator.7 .*#Bundle.Activator.7 = emu.Screen#' /mnt/app/eso/hmi/lsd/config/bundles.properties > $C/bundles.properties
 E="-Dbundles.properties=$C/bundles.properties -Demu.car=$C/car.properties -Dopengl.factory.class.name=emu.Screen -Demu.tape=/dev/mnand0t201"
+# the screen: its size as the stand-in car tells it (the last -D counts too)
+X=$(sed -n 's/^DSIDisplayManagement.getExtents=\*,\([0-9]*\),\([0-9]*\).*/-Demu.width=\1 -Demu.height=\2/p' $C/car.properties); E="$E $X"
 [ -s $C/car.play ] && E="$E -Demu.play=$C/car.play"
 [ -n "${LIVE:-}" ] && { stty -echo < $LIVE; E="$E -Demu.live=$LIVE"; }
 B=$C/emu.jar; [ -s $C/ct.jar ] && B=$C/ct.jar:$B

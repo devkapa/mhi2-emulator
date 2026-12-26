@@ -63,8 +63,8 @@ static void fatal(int n) { char t[80]; snprintf(t, sizeof t, "The emulator stopp
 #include "mmxemu.c"
 
 // ---- settings: one key=value per line in the data folder
-#define NS 11
-static const char *SK[NS] = { "firmware", "jar", "before", "notice", "mode", "card", "keep", "map", "usb", "splash", "dab" }; static char SV[NS][1500];
+#define NS 13
+static const char *SK[NS] = { "firmware", "jar", "before", "notice", "mode", "card", "keep", "map", "usb", "splash", "dab", "screen", "variant" }; static char SV[NS][1500];
 static char *setting(const char *k) { for (int i = 0; i < NS; i++) if (!strcmp(SK[i], k)) return SV[i]; return 0; }
 #ifdef WITH_DAB // our DAB receiver (guest program dabd) and the test stations it hears when no radio stick is shared with rtl_tcp on port 1234
 extern int dabair(int, char **); static void *air_(void *x) { static int once; if (!once++) { char *v[] = { "dabair", "1234", 0 }; dabair(2, v); once = 0; } return x; }
@@ -84,9 +84,10 @@ static int exists(const char *f, uint64_t *n, long long *t) {
 #endif
   if (n) *n = s.st_size; if (t) *t = s.st_mtime; return 1; }
 // <folder>[/MMX2]/<part>/<number>/default/<name>, the layout of an unpacked update
-static char fwroot[1700];
+static char fwroot[1700]; static int isfile(const char *);
 static int image(char *o, size_t z, const char *part, const char *name) {
-  static const char *up[] = { "", "/MMX2" }; const char *fw = fwroot;
+  static const char *up[] = { "", "/MMX2" }; const char *fw = fwroot, *v = setting("variant");
+  if (*v && !isfile(setting("firmware"))) { for (int u = 0; u < 2; u++) { snprintf(o, z, "%s%s/%s/%d/default/%s", fw, up[u], part, atoi(v), name); if (exists(o, 0, 0)) return 0; } return no("%s/%d/default/%s was not found in %s. Leave the variant empty to take the lowest number.", part, atoi(v), name, fw); }
   for (int u = 0; u < 2; u++) for (int k = 0; k < 256; k++) { snprintf(o, z, "%s%s/%s/%d/default/%s", fw, up[u], part, k, name); if (exists(o, 0, 0)) return 0; }
   return no("%s/<number>/default/%s was not found in %s. Choose the update package you downloaded (.7z or .zip), or the folder of an unpacked one that contains the folders app, efs-sys, mifs-stage1 and mifs-stage2 (often called MMX2).", part, name, *fw ? fw : "(no folder chosen)"); }
 
@@ -125,6 +126,7 @@ static int prepare(char *av, size_t z, char **v) { // makes what the start needs
     if (own.b) { c = realloc(c, room + own.n); n = own.n; memcpy(c, own.b, n); free(own.b); } else memcpy(c, a_car_properties, n = sizeof a_car_properties - 1);
     { char *q = strstr(c, "\nnavigation="); if (q) memcpy(q, "\n#", 2); } // the last value counts, the first one is out of the way
     n += sprintf(c + n, "\nmemory=true\nnavigation=map\nusb=out\n"); for (int i = 0; i < nmem; i++) if (strcmp(mem[i].k, "28180695/1")) n += sprintf(c + n, "persistence.%s=%s\n", mem[i].k, mem[i].v);
+    { int w, h; if (sscanf(setting("screen"), "%dx%d", &w, &h) == 2 && w > 0 && w <= 4096 && h > 0 && h <= 4096) n += sprintf(c + n, "DSIDisplayManagement.getExtents=*,%d,%d\n", w, h); } // the last value counts
     if (!strcmp(setting("notice"), "1")) { char *q = strstr(c, "\npersistence.28180695/1="); if (q) { q += 24 + 23 * 2 + 1; int d = *q <= '9' ? *q - '0' : *q - 'a' + 10; d |= 2; *q = "0123456789abcdef"[d]; } } // coding byte 23, bit 1: "for your own safety" at the start
 #ifdef WITH_DAB
     if (!strcmp(setting("dab"), "1")) { n += sprintf(c + n, "dab=receiver\n"); add(&p, "/dev/shmem/dabd", a_dabd, sizeof a_dabd - 1); pthread_t t; if (!pthread_create(&t, 0, air_, 0)) pthread_detach(t); }

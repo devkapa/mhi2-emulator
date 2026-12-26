@@ -27,6 +27,7 @@ main{max-width:1520px;margin:0 auto;padding:0 20px 28px;display:grid;gap:16px}
 <section id="setup" hidden><h2>Start the unit</h2>
 <p class="dim">Choose the MHI2 (MIB2 High) update package for your unit as you downloaded it: one <code>.7z</code> or <code>.zip</code> file, or the first part <code>.001</code>. It is unpacked once, into this program's own folder (about 1.5 GB), and only read. A folder with an unpacked update works too. This program contains no Volkswagen software and sends none anywhere.</p>
 <label class="f">Update package or folder<span class="row" style="margin:0"><input type="text" id="firmware" spellcheck="false"><button data-pick="file" data-to="firmware">Choose file…</button><button data-pick="folder" data-to="firmware">Choose folder…</button></span></label>
+<div class="row"><label>Screen of the unit <select id="screen"><option value="">9.2 inch, 1280 × 640</option><option value="800x480">8 inch, 800 × 480 (such as VWG11)</option></select></label></div>
 <div class="row"><label><input type="checkbox" id="notice"> Show the “for your own safety” message at the start</label></div>
 <div class="row" id="dabr" hidden><label><input type="checkbox" id="dab"> Digital radio (DAB+) with our own receiver: test stations, or a USB radio stick shared with rtl_tcp on port 1234</label></div>
 <div class="row"><label><input type="checkbox" id="shell"> Command line of the unit only, without its screen</label></div>
@@ -35,6 +36,7 @@ main{max-width:1520px;margin:0 auto;padding:0 20px 28px;display:grid;gap:16px}
 <details style="border:0;padding:8px 0 0"><summary>Try your own changes</summary>
 <label class="f">Jar loaded before the unit's own classes<span class="row" style="margin:0"><input type="text" id="jar" spellcheck="false"><button data-pick="file" data-to="jar">Choose…</button></span></label>
 <label class="f">Shell script run in the unit before its screen starts<span class="row" style="margin:0"><input type="text" id="before" spellcheck="false"><button data-pick="file" data-to="before">Choose…</button></span></label>
+<div class="row"><label>Variant of an unpacked update: the number of its folders, such as 70; empty for the lowest <input type="text" id="variant" size="4" inputmode="numeric" spellcheck="false"></label></div>
 <label class="f">Folder used as the SD card<span class="row" style="margin:0"><input type="text" id="card" spellcheck="false"><select id="cards" aria-label="Card in this computer" hidden></select><button data-pick="folder" data-to="card">Choose…</button></span></label>
 <div class="row"><label><input type="checkbox" id="keep"> Keep what is installed in the unit for the next start</label></div>
 <div class="row"><button id="reset">Take the unit back to the update's state</button><span id="resetp" class="dim"></span></div>
@@ -127,11 +129,12 @@ function del(l,o,f){if(l)for(const i of l)if(o[i]){f(o[i]);delete o[i]}}
 function pix(f,t,d){if(!(d instanceof Uint8Array))return[f===32993?6408:f,null];if(f===32993){d=d.slice();for(let i=0;i+3<d.length;i+=4){const x=d[i];d[i]=d[i+2];d[i+2]=x}f=6408}
   if(t===33635||t===32819||t===32820){const c=d.slice();return[f,new Uint16Array(c.buffer,0,c.length>>1)]}return[f,d]}
 
-async function drawing(){let from=0,pid=0,busy=false;
+async function drawing(){let from=0,pid=0,busy=false,part=[];
+  const MAX=4194304; // the most /api/tape hands over at once: a full piece may end in the middle of a call, so wait for the rest
   const step=()=>{busy=R.play(12);if(R.frames&&!$("veil").hidden)view();if(busy)requestAnimationFrame(step)};
   for(;;){try{if(S.state!=="running"||S.mode==="shell"){await sleep(300);continue}
-    if(pid!==S.run){pid=S.run;from=0;const n=cv.cloneNode();if(R){location.reload();return}R=new Replay();if(!R.g){note("This browser cannot draw the unit's screen: WebGL is off.");return}}
-    const a=new Uint8Array(await(await api("tape?from="+from)).arrayBuffer());if(a.length){from+=a.length;R.feed(a);if(!busy){busy=true;requestAnimationFrame(step)}}}catch(e){await sleep(500)}}}
+    if(pid!==S.run){pid=S.run;from=0;part=[];const n=cv.cloneNode();if(R){location.reload();return}R=new Replay();if(!R.g){note("This browser cannot draw the unit's screen: WebGL is off.");return}}
+    const a=new Uint8Array(await(await api("tape?from="+from)).arrayBuffer());from+=a.length;if(a.length)part.push(a);if(a.length<MAX&&part.length){const n=new Uint8Array(part.reduce((s,x)=>s+x.length,0));let p=0;for(const x of part){n.set(x,p);p+=x.length}part=[];R.feed(n);if(!busy){busy=true;requestAnimationFrame(step)}}}catch(e){await sleep(500)}}}
 
 // ---- state and messages
 let vnote="";function note(t){vnote=t;view()}
@@ -144,7 +147,7 @@ function view(){const st=S.state||"idle",run=st==="running",shell=S.mode==="shel
   $("veil").hidden=!!pic;$("vp").hidden=!(up&&!going&&run&&!pic&&S.seconds<=100);$("vp").value=S.seconds||0;
   greet();$("vt").textContent=vnote||(going&&going!=="gone"?GOING[going]+"…":!up?"The program is closed. You can close this page too. To go on, open the program again.":st==="idle"?"The unit is off.":st==="stopped"?"The unit is off.":st==="preparing"?S.note+"…"+(slow>8&&/^Starting/.test(S.note)?" If your computer asks whether the program may read that folder, allow it: it is waiting for your answer.":""):S.seconds>100?"Still starting. This computer runs the unit more slowly; the first picture can take several minutes.":"The unit is starting. Its first picture takes about half a minute on a fast computer.")}
 let filled=false,slow=0,was="";
-async function watch(){for(;;){try{S=await(await api("state")).json();up=true;slow=S.state==="preparing"?slow+1:0;if(going&&(going==="restart"?S.run!==was&&S.state!=="idle":going==="stop"?S.run!==was:false))going="";if(!filled){filled=true;for(const k of["firmware","jar","before","card","splash"])$(k).value=S[k];$("mapf").value=S.map;$("keep").checked=S.keep!=="0";$("notice").checked=S.notice==="1";$("dabr").hidden=!S.dabs;$("dab").checked=S.dab==="1";$("shell").checked=S.mode==="shell";if(S.mode==="shell")$("con").open=true}}catch(e){up=false;if(going==="quit")going="gone";if(e.message==="403"){location.reload();return}}view();await sleep(up?1000:700)}}
+async function watch(){for(;;){try{S=await(await api("state")).json();up=true;slow=S.state==="preparing"?slow+1:0;if(going&&(going==="restart"?S.run!==was&&S.state!=="idle":going==="stop"?S.run!==was:false))going="";if(!filled){filled=true;for(const k of["firmware","jar","before","card","splash","screen","variant"])$(k).value=S[k]||"";$("mapf").value=S.map;$("keep").checked=S.keep!=="0";$("notice").checked=S.notice==="1";$("dabr").hidden=!S.dabs;$("dab").checked=S.dab==="1";$("shell").checked=S.mode==="shell";if(S.mode==="shell")$("con").open=true}}catch(e){up=false;if(going==="quit")going="gone";if(e.message==="403"){location.reload();return}}view();await sleep(up?1000:700)}}
 async function messages(){let from=0,tail="";const el=$("log");for(;;){await sleep(200);try{const t=await(await api("log?from="+from)).text(),i=t.indexOf("\n"),end=+t.slice(0,i);if(end<from){from=0;tail="";el.textContent="";continue}from=end;const x=t.slice(i+1);if(!x)continue;
   tail=(tail+x).slice(-20000);const cut=tail.lastIndexOf("\n")+1;for(const l of tail.slice(0,cut).split("\n"))heard(l);tail=tail.slice(cut);
   const low=el.scrollHeight-el.scrollTop-el.clientHeight<30;el.append(HF.on?x.replace(/(handset dial|call set|\[car\] cluster) .*/g,"$1 (not shown: a real phone is connected)"):x);while(el.childNodes.length>400)el.firstChild.remove();if(low)el.scrollTop=el.scrollHeight}catch(e){}}}
@@ -190,7 +193,7 @@ let anim=null,played="";fetch("/api/splash",{headers:{"X-Key":KEY}}).then(async 
 function greet(){const show=!!anim&&S.state==="running"&&up&&!going&&!vnote&&S.mode!=="shell";$("anim").hidden=!show;$("vt").hidden=show;if(show)$("vp").hidden=true;if(show&&played!==S.run){played=S.run;starter.run(anim).catch(e=>{console.error("start picture:",e.message);anim=null})}}
 $("ring").onclick=()=>{const n=$("num").value.replace(/[^0-9+*#]/g,"");if(n)send("call in "+n)};
 $("send").onclick=()=>{const c=$("cmd").value;if(c){send(c);$("cmd").select()}};$("cmd").addEventListener("keydown",e=>{if(e.key==="Enter")$("send").click()});
-$("start").onclick=async()=>{const v={firmware:$("firmware").value.trim(),jar:$("jar").value.trim(),before:$("before").value.trim(),card:$("card").value.trim(),splash:$("splash").value.trim(),map:$("mapf").value.trim(),keep:$("keep").checked?1:0,notice:$("notice").checked?1:0,dab:$("dab").checked?1:0,mode:$("shell").checked?"shell":"hmi"};$("start").disabled=true;try{await api("start",Object.entries(v).map(([k,x])=>k+"="+x).join("\n"));if(v.mode==="shell")$("con").open=true;await sleep(1500)}finally{$("start").disabled=false}};
+$("start").onclick=async()=>{const v={firmware:$("firmware").value.trim(),jar:$("jar").value.trim(),before:$("before").value.trim(),card:$("card").value.trim(),splash:$("splash").value.trim(),screen:$("screen").value,variant:$("variant").value.replace(/\D/g,""),map:$("mapf").value.trim(),keep:$("keep").checked?1:0,notice:$("notice").checked?1:0,dab:$("dab").checked?1:0,mode:$("shell").checked?"shell":"hmi"};$("start").disabled=true;try{await api("start",Object.entries(v).map(([k,x])=>k+"="+x).join("\n"));if(v.mode==="shell")$("con").open=true;await sleep(1500)}finally{$("start").disabled=false}};
 const leave=(k,p)=>async()=>{if(going)return;going=k;was=S.run;view();try{await api(p,"")}catch(e){going="";hint("That did not work: the program does not answer.")}view()};$("again").onclick=leave("restart","start");$("stop").onclick=leave("stop","stop");$("quit").onclick=leave("quit","quit");$("forget").onclick=async()=>{await api("forget","");$("forgot").textContent="Done. It starts as new."};
 $("shot").onclick=()=>cv.toBlob(b=>{const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download="mhi2-screen.png";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),9000)});
 
