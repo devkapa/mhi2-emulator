@@ -63,9 +63,12 @@ static void fatal(int n) { char t[80]; snprintf(t, sizeof t, "The emulator stopp
 #include "mmxemu.c"
 
 // ---- settings: one key=value per line in the data folder
-#define NS 10
-static const char *SK[NS] = { "firmware", "jar", "before", "notice", "mode", "card", "keep", "map", "usb", "splash" }; static char SV[NS][1500];
+#define NS 11
+static const char *SK[NS] = { "firmware", "jar", "before", "notice", "mode", "card", "keep", "map", "usb", "splash", "dab" }; static char SV[NS][1500];
 static char *setting(const char *k) { for (int i = 0; i < NS; i++) if (!strcmp(SK[i], k)) return SV[i]; return 0; }
+#ifdef WITH_DAB // our DAB receiver (guest program dabd) and the test stations it hears when no radio stick is shared with rtl_tcp on port 1234
+extern int dabair(int, char **); static void *air_(void *x) { static int once; if (!once++) { char *v[] = { "dabair", "1234", 0 }; dabair(2, v); once = 0; } return x; }
+#endif
 static char *in(const char *f) { static __thread char p[4][1700]; static __thread int k; k = (k + 1) & 3; snprintf(p[k], sizeof p[k], "%s/%s", dir, f); return p[k]; }
 static void read_settings(char *s) { for (char *l = strtok(s, "\r\n"); l; l = strtok(0, "\r\n")) { char *q = strchr(l, '='), *v; if (!q) continue; *q++ = 0; if ((v = setting(l))) snprintf(v, sizeof SV[0], "%s", q); } }
 static void save_settings(void) { char b[NS * 1520]; int n = 0; for (int i = 0; i < NS; i++) n += snprintf(b + n, sizeof b - n, "%s=%s\n", SK[i], SV[i]); spit(in("settings"), b, n); }
@@ -123,6 +126,9 @@ static int prepare(char *av, size_t z, char **v) { // makes what the start needs
     { char *q = strstr(c, "\nnavigation="); if (q) memcpy(q, "\n#", 2); } // the last value counts, the first one is out of the way
     n += sprintf(c + n, "\nmemory=true\nnavigation=map\nusb=out\n"); for (int i = 0; i < nmem; i++) if (strcmp(mem[i].k, "28180695/1")) n += sprintf(c + n, "persistence.%s=%s\n", mem[i].k, mem[i].v);
     if (!strcmp(setting("notice"), "1")) { char *q = strstr(c, "\npersistence.28180695/1="); if (q) { q += 24 + 23 * 2 + 1; int d = *q <= '9' ? *q - '0' : *q - 'a' + 10; d |= 2; *q = "0123456789abcdef"[d]; } } // coding byte 23, bit 1: "for your own safety" at the start
+#ifdef WITH_DAB
+    if (!strcmp(setting("dab"), "1")) { n += sprintf(c + n, "dab=receiver\n"); add(&p, "/dev/shmem/dabd", a_dabd, sizeof a_dabd - 1); pthread_t t; if (!pthread_create(&t, 0, air_, 0)) pthread_detach(t); }
+#endif
     add(&p, "/dev/shmem/car.properties", c, n); free(c); add(&p, "/dev/shmem/emu.jar", a_emu_jar, sizeof a_emu_jar - 1);
     static const char *extra[][2] = { { "jar", "/dev/shmem/ct.jar" }, { "before", "/dev/shmem/before.sh" } }; for (int i = 0; i < 2; i++) if (*setting(extra[i][0])) { buf f = slurp(setting(extra[i][0])); if (!f.b) return no("cannot read %s", setting(extra[i][0])); add(&p, extra[i][1], f.b, f.n); free(f.b); } }
   snprintf(script, sizeof script, "NET=up\nLIVE=/dev/ser1\nSECONDS_TO_RUN=100\nSHOW=\nC=/dev/shmem\n%s\n%s\n%s", (const char *)a_common_sh, (const char *)a_radio_sh, (const char *)(shell ? a_shell_sh : a_hmi_sh));
@@ -190,7 +196,11 @@ static void answer(sock s, const char *code, const char *type, const void *b, si
 static void text(sock s, const char *t) { answer(s, "200 OK", "text/plain; charset=utf-8", t, strlen(t)); }
 static int js(char *o, size_t z, const char *s) { size_t n = 0; for (; *s && n + 8 < z; s++) { uint8_t c = *s; if (c == '"' || c == '\\') { o[n++] = '\\'; o[n++] = c; } else if (c < 32) n += snprintf(o + n, z - n, "\\u%04x", c); else o[n++] = c; } o[n] = 0; return (int)n; }
 static const char *runid(void) { static char r[40]; if (!r[0]) snprintf(r, sizeof r, "%d-%.0f", (int)getpid(), now() * 1e6); return r; } // a restart keeps the process number
-static void sendstate(sock s) { char b[24000], e[3200]; int n = 0; pthread_mutex_lock(&mu); js(e, sizeof e, note); n += snprintf(b + n, sizeof b - n, "{\"state\":\"%s\",\"note\":\"%s\",\"run\":\"%s\",\"seconds\":%d", state, e, runid(), started > 0 ? (int)(now() - started) : 0); pthread_mutex_unlock(&mu); for (int i = 0; i < NS; i++) { js(e, sizeof e, SV[i]); n += snprintf(b + n, sizeof b - n, ",\"%s\":\"%s\"", SK[i], e); } n += snprintf(b + n, sizeof b - n, "}"); answer(s, "200 OK", "application/json", b, n); }
+static void sendstate(sock s) { char b[24000], e[3200]; int n = 0; pthread_mutex_lock(&mu); js(e, sizeof e, note); n += snprintf(b + n, sizeof b - n, "{\"state\":\"%s\",\"note\":\"%s\",\"run\":\"%s\",\"seconds\":%d", state, e, runid(), started > 0 ? (int)(now() - started) : 0); pthread_mutex_unlock(&mu); for (int i = 0; i < NS; i++) { js(e, sizeof e, SV[i]); n += snprintf(b + n, sizeof b - n, ",\"%s\":\"%s\"", SK[i], e); }
+#ifdef WITH_DAB
+  n += snprintf(b + n, sizeof b - n, ",\"dabs\":1");
+#endif
+  n += snprintf(b + n, sizeof b - n, "}"); answer(s, "200 OK", "application/json", b, n); }
 
 // ---- the page's longer conversations (WebSocket): the unit's picture and sound, and the simulated phone's network
 static void sha1(const uint8_t *m, size_t n, uint8_t *o) { uint32_t h[5] = { 0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0 }; size_t z = (n + 72) / 64 * 64; uint8_t b[320]; memset(b, 0, sizeof b); if (z > sizeof b) return; memcpy(b, m, n); b[n] = 0x80; for (int i = 0; i < 4; i++) b[z - 1 - i] = (uint32_t)(n * 8) >> 8 * i;

@@ -13,3 +13,6 @@ about half a minute on a fast computer. No Volkswagen software is included, and 
 GPL-2.0-or-later. Source, manual and known limits: https://github.com/devkapa/mhi2-emulator
 The processor emulation is Unicorn 2.1.4 (GPL-2.0), https://github.com/unicorn-engine/unicorn/tree/2.1.4,
 with the changes in https://github.com/devkapa/mhi2-emulator/blob/main/unicorn/mhi2.patch
+
+Digital radio (Mac program only) is the receiver https://github.com/devkapa/mib2-dab (GPL-2.0). It contains FAAD2 2.11.4 (GPL-2.0-or-later);
+code from FAAD2 is copyright (c) Nero AG, www.nero.com.

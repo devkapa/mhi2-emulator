@@ -4,7 +4,7 @@ import java.util.*;
 
 /**
  * Simulated devices behind the car's services: an FM tuner, a phone on Bluetooth and the unit's own Wi-Fi access point.
- * They answer what the HMI asks and change state, so the pages behave as with real ones. No radio waves, no Bluetooth or Wi-Fi
+ * A digital radio receiver too (dab=on). They answer what the HMI asks and change state, so the pages behave as with real ones. No radio waves, no Bluetooth or Wi-Fi
  * protocol: only what the unit's services would report. Set up in car.properties (radio.*, phone.*, wlan.*; "off" leaves one out).
  * Also the amplifier (which source is heard, volume, mute), a USB stick with made-up tracks, a navigation without VW's map data and
  * the ignition. What would be heard is reported as "[car] sound ..." lines; the window makes the sound.
@@ -27,6 +27,7 @@ final class Devices {
             for (int k = 0; k < s.length; k++) { int b = s[k].indexOf(' '); khz[k] = Integer.parseInt(b < 0 ? s[k] : s[k].substring(0, b)); name[k] = b < 0 ? "" : s[k].substring(b + 1).trim(); }
             tuned = khz[0];
         }
+        if ("receiver".equals(set.getProperty("dab"))) rx = new Dab(c, 5393);
         linked = !"disconnected".equals(set.getProperty("phone")); stick = !"off".equals(set.getProperty("usb")) && !"out".equals(set.getProperty("usb"));
     }
 
@@ -42,7 +43,8 @@ final class Devices {
     private int active() { return over.isEmpty() ? ent : ((Integer) over.get(over.size() - 1)).intValue(); }
     private int volume(int c) { Integer v = (Integer) vol.get(new Integer(c)); return v == null ? 12 : v.intValue(); }
     private static int num(Object[] a, int k) { return a.length > k && a[k] instanceof Number ? ((Number) a[k]).intValue() : 0; }
-    private void heard() { StringBuffer b = new StringBuffer(); b.append("sound ").append(active()).append(' ').append(ent).append(' ').append(volume(active() == 8 ? ent : active())).append(' ').append(over.contains(new Integer(8)) || over.contains(new Integer(3)) ? 1 : 0).append(' ').append(tuned).append(' ').append(index(tuned) >= 0 ? 1 : 0).append(' ').append(track).append(' ').append(playing).append(' ').append(playing == 0 ? 0 : at); String t = b.toString(); if (!t.equals(told)) Car.say(told = t); }
+    private Dab rx;   // our own DAB receiver program, if there is one
+    private void heard() { if (rx != null) rx.audible(ent == 26 && call == 0 && active() != 154); StringBuffer b = new StringBuffer(); b.append("sound ").append(active()).append(' ').append(ent).append(' ').append(volume(active() == 8 ? ent : active())).append(' ').append(over.contains(new Integer(8)) || over.contains(new Integer(3)) ? 1 : 0).append(' ').append(tuned).append(' ').append(index(tuned) >= 0 ? 1 : 0).append(' ').append(track).append(' ').append(playing).append(' ').append(playing == 0 ? 0 : at); String t = b.toString(); if (!t.equals(told)) Car.say(told = t); }
     private void route(Car.Service v) { v.now("updateActiveConnection"); v.now("updateActiveEntertainmentConnection"); heard(); }
     private void loud(int c, int n) { n = n < 0 ? 0 : n > 30 ? 30 : n; vol.put(new Integer(c), new Integer(n)); Car.Service s = car.live("DSISound/0"); if (s != null) s.say2("updateVolume", c + ",1," + n + ",1", null); heard(); }
     private boolean sound(Car.Service v, String s, String n, Object[] a) {
@@ -211,6 +213,27 @@ final class Devices {
             if (u.equals("updateAFSwitchStatus")) return "true,1";
             if (u.equals("updateREGSwitchStatus")) return "3,1";
         }
+        if (s.equals("DSIDABTuner") && rx != null) { String q = rx.read(u); if (q != null) return q; }
+        if (s.equals("DSIDABTuner") && dab()) {
+            if (u.equals("updateDetectedDevice")) return "3,1";
+            if (u.equals("updateAvailability")) return "2,1";
+            if (u.equals("updateSyncStatus")) return "4,1";
+            if (u.equals("updateQuality")) return "100,1";
+            if (u.equals("updateFrequencyTableSwitchStatus")) return "8,1";
+            if (u.equals("updateLinkingSwitchStatus") || u.equals("updateLinkingStatus")) return "1,1";
+            if (u.equals("updateLinkingUsageStatus")) return "0,1";
+            if (rx != null) return u.equals("updateComponentList") || u.equals("updateDataServiceList") ? "[],1" : null;   // nothing received, nothing to show
+            if (u.equals("updateSelectedFrequency")) return FREQ + ",1";
+            if (u.equals("updateFrequencyList")) return "[" + FREQ + "],1";
+            if (u.equals("updateSelectedEnsemble")) return ensemble() + ",1";
+            if (u.equals("updateEnsembleList")) return "[" + ensemble() + "],1";
+            if (u.equals("updateSelectedService")) return service(dabNow) + ",1";
+            if (u.equals("updateServiceList")) { StringBuffer b = new StringBuffer("["); for (int k = 0; k < dabName.length; k++) b.append(k == 0 ? "" : ",").append(service(k)); return b.append("],1").toString(); }
+            if (u.equals("updateSelectedComponent")) return "ComponentInfo(" + ENS + "," + sid(dabNow) + ",0," + Car.quote(dabName[dabNow]) + "," + Car.quote(dabName[dabNow]) + ",true,true),1";
+            if (u.equals("updateComponentList") || u.equals("updateDataServiceList")) return "[],1";
+            if (u.equals("updateAudioStatus")) return "AudioStatus(" + sid(dabNow) + ",0,1,1,2,2,64,1,0,48000),1";
+            if (u.equals("updateRadioText")) return "DABRadioText(" + ENS + "," + sid(dabNow) + ",0," + Car.quote(get("dab.text", "Digital radio text of the emulator")) + "),1";
+        }
         if (s.equals("DSIBluetooth") && phone()) {
             if (u.equals("updateBTState")) return "0,1";
             if (u.equals("updateAccessibleMode")) return "4,true,1";
@@ -287,6 +310,22 @@ final class Devices {
             if (n.equals("switchREG")) { v.say2("updateREGSwitchStatus", "$0,1", a); return true; }
             if (n.equals("switchLinkingDeviceUsage")) { v.say2("updateLinkingUsageStatus", "$0,1", a); return true; }
         }
+        if (s.equals("DSIDABTuner") && rx != null && rx.request(n, a)) return true;
+        if (s.equals("DSIDABTuner") && dab()) {
+            if (n.equals("selectService")) {
+                int m = num(a, 0); if (m == 5) { v.say2("selectServiceStatus", "2", null); return true; }
+                int k = m == 4 ? num(a, 5) : -1; long id = a[1] instanceof Number ? ((Number) a[1]).longValue() : 0; for (int i = 0; m != 4 && i < dabName.length; i++) if (sid(i) == id) k = i;
+                if (k < 0 || k >= dabName.length) { v.say2("selectServiceStatus", "4", null); return true; }
+                v.say2("selectServiceStatus", "1", null); dabTune(v, k); v.say2("selectServiceStatus", "3", null); return true;
+            }
+            if (n.equals("seekService")) { int m = num(a, 0); if (m == 4) { v.say2("seekServiceStatus", "2", null); return true; } boolean down = m == 2 || m == 7 || m == 9 || m == 11; v.say2("seekServiceStatus", "1", null); dabTune(v, (dabNow + (down ? dabName.length - 1 : 1)) % dabName.length); v.say2("seekServiceStatus", "3", null); return true; }
+            if (n.equals("tuneEnsemble")) { if (num(a, 0) == 3) { v.say2("tuneEnsembleStatus", "2", null); return true; } v.say2("tuneEnsembleStatus", "1", null); dabTune(v, dabNow); v.say2("tuneEnsembleStatus", "3", null); return true; }
+            if (n.equals("prepareTuning")) { v.say2("prepareTuningStatus", "1", null); v.say2("prepareTuningStatus", "2", null); return true; }
+            if (n.equals("forceLMUpdate")) { v.say2("forceLMUpdateStatus", "1", null); v.now("updateEnsembleList"); v.now("updateServiceList"); v.say2("forceLMUpdateStatus", "2", null); return true; }
+            if (n.equals("switchLinking")) { v.say2("updateLinkingSwitchStatus", "$0,1", a); return true; }
+            if (n.equals("switchLinkingDeviceUsage")) { v.say2("updateLinkingUsageStatus", "$0,1", a); return true; }
+            if (n.equals("switchFrequencyTable")) { v.say2("updateFrequencyTableSwitchStatus", "$0,1", a); return true; }
+        }
         if (s.equals("DSIAdbList") && n.indexOf("Speller") > 0) {   // typing a number looks for it in the address book: nobody is in there
             if (n.equals("startSpeller")) typed = ""; else if (n.equals("addSpellerChars")) typed += a[1]; else if (n.equals("removeSpellerChar")) typed = typed.length() > 0 ? typed.substring(0, typed.length() - 1) : ""; else return false;
             v.say2("spellerResult", "0,1,[],0,0123456789+*#," + typed, a); return true;
@@ -309,6 +348,15 @@ final class Devices {
         }
         return false;
     }
+
+    // ---- a digital radio (DAB+) receiver with one made-up ensemble; dab=off is a unit without one, as the DAB-less hardware
+    private static final String ENS = "4097,225", FREQ = "FrequencyInfo(201072,8D)";
+    private String[] dabName = { "Digital One", "Digital Two", "Digital Three" }; private int dabNow;
+    private boolean dab() { return rx != null || "on".equals(set.getProperty("dab")); }
+    private static long sid(int k) { return 0x1201 + k; }
+    private static String ensemble() { return "EnsembleInfo(" + ENS + ",EMU DAB,Emulator DAB,8D,201072,false,true)"; }
+    private String service(int k) { return "ServiceInfo(" + ENS + "," + sid(k) + "," + Car.quote(dabName[k]) + "," + Car.quote(dabName[k]) + ",[10],false,true)"; }
+    private void dabTune(Car.Service v, int k) { dabNow = k; String[] u = { "updateSelectedFrequency", "updateSelectedEnsemble", "updateSelectedService", "updateSelectedComponent", "updateSyncStatus", "updateAudioStatus", "updateRadioText" }; for (int i = 0; i < u.length; i++) v.now(u[i]); Car.say("dab " + dabName[k]); }
 
     private int limit(int f) { return f > 108000 ? 87500 : f < 87500 ? 108000 : f; }
     private int next(boolean up) {

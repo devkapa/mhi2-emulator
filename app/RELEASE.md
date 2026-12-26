@@ -1,5 +1,11 @@
 The emulator as a program with a window, for Mac (Apple silicon and Intel), Windows and Linux. Unpack, open, choose the MHI2 update package you downloaded (`.7z` or `.zip`), press Start.
 
+New in 1.4: digital radio (DAB+) on units that have no DAB receiver. Mac only so far.
+
+- Tick **Digital radio (DAB+)** before the start. The unit's own DAB pages then show what our receiver, [mib2-dab](https://github.com/devkapa/mib2-dab), picks up: station list, arrows, names, and sound. A call silences it, and the last station comes back after a restart
+- As delivered you hear **test stations**: a made-up signal with two ensembles of three stations, really received and decoded. If a USB radio stick is shared with `rtl_tcp` on port 1234, its signal is used instead. That has not been tried with a real stick yet
+- On the very first visit the page shows the channel ("8D") until you choose a station. The unit's own software does that
+
 New in 1.3: your own devices, and buttons that answer.
 
 - **Real USB sticks**: plug one in and the unit lists and plays the music on it, with titles; pull it out and the source is gone

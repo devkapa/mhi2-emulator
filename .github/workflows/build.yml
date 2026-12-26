@@ -16,8 +16,12 @@ jobs:
           (cd t/emu && jar cf0 ../../emu.jar .)
       - name: stand-in drivers for the unit (ARM)
         run: sudo apt-get update -q && sudo apt-get install -qy clang lld && sh guest/native/build.sh native
+      - name: digital radio receiver for the unit
+        uses: actions/checkout@v5
+        with: { repository: devkapa/mib2-dab, ref: 24c69edb7182c203e62eed2e2ad7db83922c269a, path: dab }
+      - run: LD=ld.lld sh dab/build.sh
       - uses: actions/upload-artifact@v4
-        with: { name: emu-jar, path: "emu.jar\nnative/lib*.so" }
+        with: { name: emu-jar, path: "emu.jar\nnative/lib*.so\ndab/bin/dabd" }
   build:
     needs: jar
     strategy:
@@ -34,6 +38,8 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
+      - uses: actions/checkout@v5
+        with: { repository: devkapa/mib2-dab, ref: 24c69edb7182c203e62eed2e2ad7db83922c269a, path: dab }
       - uses: actions/download-artifact@v4
         with: { name: emu-jar }
       - name: processor emulation (Unicorn with our patch)
@@ -41,7 +47,7 @@ jobs:
       - name: build
         run: |
           [ "$RUNNER_OS" = Windows ] && export CC=gcc
-          UNICORN=$PWD/uc PYTHON=python EMUJAR=emu.jar NATIVE=native VERSION=${GITHUB_REF_NAME#v} sh app/build.sh out
+          UNICORN=$PWD/uc PYTHON=python EMUJAR=emu.jar NATIVE=native DAB=$PWD/dab VERSION=${GITHUB_REF_NAME#v} sh app/build.sh out
       - name: test
         run: sh app/test.sh out
       - name: update packages (made-up files, against 7-Zip)
