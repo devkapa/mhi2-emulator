@@ -1,0 +1,16 @@
+# added to car.properties for the Audi HMI: 800x480, the buttons are the front panel (KBD_FCC)
+keyboard=1
+DSIDisplayManagement.getExtents=*,800,480
+DSIBluetooth=off
+# the car's settings pages: every entry in state 2, without what this car does not have
+car.full=2
+full.CharismaProfiles.offroadallroad=false
+full.CharismaProfiles.efficiency=false
+full.CharismaProfiles.racesport=false
+full.CharismaProfiles.range=false
+full.CharismaProfiles.lift=false
+full.CharismaProfiles.offroadlevel2=false
+full.CharismaProfiles.offroadlevel3=false
+full.CharismaProfiles.offroadlevel4=false
+DSICarDrivingCharacteristics.updateCharismaActiveProfile=3,1
+DSICarDrivingCharacteristics.updateCharismaContent=2,1

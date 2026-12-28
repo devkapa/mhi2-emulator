@@ -1,0 +1,18 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Audi MMI</title><meta name="viewport" content="width=device-width">
+<style>body{margin:0;background:#101113;color:#ddd;font:15px system-ui;display:flex;flex-wrap:wrap;gap:28px;justify-content:center;align-items:center;min-height:100vh}
+#s{width:800px;max-width:96vw;aspect-ratio:5/3;background:#000;border:10px solid #1d1f22;border-radius:12px;display:block}
+#p{width:330px;display:grid;grid-template-columns:repeat(3,1fr);gap:9px}button{background:#24272b;color:#eee;border:1px solid #3a3e44;border-radius:8px;padding:13px 4px;font:inherit;cursor:pointer}
+button:hover{background:#30343a}button:active{background:#b3122a}.sk{border-color:#a87418}#k{grid-column:1/4;display:flex;gap:9px;align-items:center;justify-content:center}
+#ok{width:120px;height:120px;border-radius:50%;font-size:18px}#k .t{height:70px;width:70px;font-size:26px}#i{grid-column:1/4;color:#999;font-size:13px;line-height:1.5}</style>
+<img id="s" alt="MMI screen"><div id="p">
+<button data-k="1">MEDIA</button><button data-k="3">TEL</button><button data-k="4">NAV</button>
+<button data-k="15">RADIO</button><button data-k="6">CAR</button><button data-k="86">TONE</button>
+<button data-k="8" class="sk">◤</button><button data-k="78">MENU</button><button data-k="11" class="sk">◥</button>
+<div id="k"><button class="t" data-t="-1">↺</button><button id="ok" data-k="16">OK</button><button class="t" data-t="1">↻</button></div>
+<button data-k="9" class="sk">◣</button><button data-k="13">BACK</button><button data-k="12" class="sk">◢</button>
+<div id="i"><span id="st">…</span><br>Keyboard: ← → turn, Enter = OK, Esc = BACK, M = MENU. The mouse wheel turns the knob too.</div></div>
+<script>const $=i=>document.getElementById(i);let last=Promise.resolve();const send=c=>last=last.then(()=>fetch("/cmd",{method:"POST",headers:{"X-MMI":"1"},body:c})).then(r=>{if(!r.ok)$("st").textContent=r.status==409?"not started yet":"not taken: "+c}).catch(()=>{});  // one after the other
+document.querySelectorAll("button").forEach(b=>b.onclick=()=>{send(b.dataset.k?"key "+b.dataset.k:"turn "+b.dataset.t);b.blur()});
+onkeydown=e=>{if(e.metaKey||e.ctrlKey||e.altKey)return;if(e.key=="Enter"&&e.target.tagName=="BUTTON")return;const c={ArrowLeft:"turn -1",ArrowUp:"turn -1",ArrowRight:"turn 1",ArrowDown:"turn 1",Enter:"key 16",Escape:"key 13",m:"key 78",M:"key 78"}[e.key];if(c){e.preventDefault();send(c)}};
+let w=0;for(const i of["s","k"])$(i).addEventListener("wheel",e=>{if(!e.deltaY)return;e.preventDefault();const t=Date.now();if(t-w>120){w=t;send("turn "+(e.deltaY>0?1:-1))}},{passive:false});
+(async()=>{let n=-1;for(;;)try{const r=await fetch("/frame?after="+n);n=+r.headers.get("X-Frame");$("st").textContent=r.headers.get("X-State");if(r.status==200){const u=URL.createObjectURL(await r.blob()),o=$("s").src;$("s").src=u;if(o)URL.revokeObjectURL(o)}}catch(e){$("st").textContent="the emulator is closed";await new Promise(r=>setTimeout(r,1000))}})()</script></html>

@@ -1,7 +1,7 @@
 # guest side: system flash, message queues, pipes, loopback network, the service configuration
 slay -f fsmounter 2>/dev/null
 export LD_LIBRARY_PATH=/proc/boot:/lib:/usr/lib:/lib/dll:/eso/lib/:/armle/lib:/armle/usr/lib:/armle/lib/dll:/root/lib-target
-devf-generic-tegra2 -s0x48000000,64M -r -b5 -w0 -p400,32
+devf-generic-tegra2 $DEVF_X -s0x48000000,64M -r -b5 -w0 -p400,32
 mqueue; pipe; random -t; devc-pty &
 # the network: the unit's own virtual PCIe Ethernet driver; the emulated card and what is behind it are in src/net.h
 if [ -n "$NET" ]; then LD_PRELOAD=/dev/shmem/libnetcard.so io-pkt-v6-hc -d mib-mmx irq=131,mac=020000000001 -p tcpip pkt_typed_mem=1to1; else io-pkt-v6-hc; fi
