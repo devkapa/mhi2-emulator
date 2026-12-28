@@ -8,12 +8,13 @@
 #   NET=<tcp:mac port:unit port,udp:...> (network to the Mac; ports of the unit opened on 127.0.0.1; NET=up for none),
 #   AV=<file for the picture and sound of the unit's programs>, OUT=<file that gets what a "run" script writes to /dev/mnand0t201>,
 #   CARD=<folder to put into the unit as an SD card>, CARDOUT=<folder for what the unit writes to it>, UNIT=<file that keeps the unit's storage
-#   between runs>, FILES="<unit path>=<file> ..." (more files for the unit), EVERY=<save each n-th picture, default 1>, SECS=<time limit for shell/java/loadall>
+#   between runs>, EFSAT=<place of the system flash in the NOR, default 0x1000000>, DEVF_X=-x1 (that flash was formatted with ECC),
+#   FILES="<unit path>=<file> ..." (more files for the unit), EVERY=<save each n-th picture, default 1>, SECS=<time limit for shell/java/loadall>
 set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd); T="${EMU_DIR:-$here/work}"; FW="${FW:-$here/firmware}"; mode=${1:-help}; [ $# -gt 0 ] && shift
 die() { echo "$*" >&2; exit 1; }
 img() { set -- "$FW/$1"/*/default/"$2"; [ -f "$1" ] || die "missing $1 (set FW)"; echo "$1"; }
-case $mode in prepare|shell|run|java|loadall|hmi) ;; *) sed -n '2,12p' "$here/emu.sh"; exit 2;; esac
+case $mode in prepare|shell|run|java|loadall|hmi) ;; *) sed -n '2,13p' "$here/emu.sh"; exit 2;; esac
 UC="${UNICORN:-$(python3 -c 'import unicorn,os;print(os.path.dirname(unicorn.__file__))' 2>/dev/null || true)}"
 UL="$UC/lib/libunicorn.a"; [ -f "$UL" ] || UL="$UC/lib/libunicorn.2.dylib"; [ -f "$UL" ] || die "need Unicorn 2.1 (Python package 'unicorn'): set UNICORN=<its folder>"
 app=$(img app app.img); efs=$(img efs-sys efs-system.img); s1=$(img mifs-stage1 mifs-stage1.img); s2=$(img mifs-stage2 mifs-stage2.img)
@@ -39,7 +40,7 @@ fi
 [ "$mode" = prepare ] && exit 0
 nat=${NATIVE:-$T/native} # the stand-ins for the network card, video and sound drivers
 [ -n "${NATIVE:-}" ] || ! newer "$nat/libnetcard.so" "$here"/guest/native/* || sh "$here/guest/native/build.sh" "$nat"
-sec=${SECS:-55}; g=$mode; { echo "NET=${NET:-}"; cat "$here/guest/common.sh"; } > "$T/unit-$mode.sh"
+sec=${SECS:-55}; g=$mode; { echo "NET=${NET:-}; DEVF_X=${DEVF_X:-}"; cat "$here/guest/common.sh"; } > "$T/unit-$mode.sh"
 [ "$mode" = shell ] || [ "$mode" = run ] || set -- "$@" -- "/dev/shmem/emu.jar=$T/emu.jar"
 [ -z "${JAR:-}" ] || set -- "$@" "/dev/shmem/ct.jar=$JAR"
 case $mode in
@@ -58,7 +59,7 @@ esac
 for f in "$nat"/*.so; do set -- "$@" "/dev/shmem/${f##*/}=$f"; done
 for f in ${FILES:-}; do set -- "$@" "$f"; done
 shift; if [ "$mode" = run ]; then cat "$r"; else cat "$here/guest/$g.sh"; fi > "$T/tail.sh"; { [ "$mode" != hmi ] && [ -z "${RADIO:-}" ] || { echo C=/dev/shmem; cat "$here/guest/radio.sh"; }; cat "$T/tail.sh"; } >> "$T/unit-$mode.sh"; python3 -I "$here/tools/mkblob.py" "$T/$mode.blob" "$T/unit-$mode.sh" "$@"
-set -- -s "$sec" -n "$efs@0x1000000" -b "$T/$mode.blob" -d "$app" -l "$T/stage2.ifs@0x92000000" "$T/boot.ifs"
+set -- -s "$sec" -n "$efs@${EFSAT:-0x1000000}" -b "$T/$mode.blob" -d "$app" -l "$T/stage2.ifs@0x92000000" "$T/boot.ifs"
 [ "$mode" = shell ] || [ "$mode" = hmi ] || set -- -e "EMU done" "$@"
 [ -z "${CARD:-}" ] || set -- -c "$CARD" -C "${CARDOUT:-$T/card}" "$@"
 [ -z "${UNIT:-}" ] || set -- -w "$UNIT" "$@"

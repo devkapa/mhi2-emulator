@@ -84,6 +84,22 @@ PLAY=example.play ./emu.sh hmi 130
 
 The firmware files are only read; the unit's writes stay in memory. `FILES` puts more files into the unit, and `NET` connects its network to the Mac over a serial line: `NET=tcp:8080:80` opens the unit's port 80 as 127.0.0.1:8080. Results go to `EMU_DIR` (default `./work`): `hmi.txt` (console) and `pictures/`. All settings are listed at the top of `emu.sh`, the script format in `example.play`, the car's values in `car.properties`.
 
+## Audi (first steps, Mac command line only)
+
+Audi's MHI2 units run the same QNX and Java, but another HMI (`de.audi.atip`, 800 × 480), which draws through its own 2D library on OpenGL ES instead of the OpenGL bundle. `emu-audi.sh` starts that HMI with the same stand-in car and draws what it sends:
+
+```bash
+export FW=/path/to/MMX2 JDK=/path/to/jdk8/Contents/Home PYTHON=/path/to/python3-with-numpy
+./emu-audi.sh                # http://127.0.0.1:8480: the screen, the buttons and the knob; Ctrl+C ends it
+./emu-audi.sh pictures 40    # runs it once, the last pictures as PNG in work/audi-pictures
+```
+
+It needs what `emu.sh` needs, plus Python 3.8 with numpy, clang and `ld.lld`. Tested with one firmware, `MHI2_ER_AU57x_P3236` (Audi C7), on one Apple-silicon Mac, with images taken from the unit's own flash, not from an update package. There the system flash lies at 0x3600000 and was formatted with ECC; `EFSAT` and `DEVF_X` change both.
+
+- Works: radio, media, tone and telephone pages, the menu's text, the knob and the buttons, and the car's settings (CAR, then the lower left key). Those show a car with nearly everything (`guest/audi/car.add` says what it has); what you set is kept until the end of the run.
+- Missing: the 3D parts (the main menu's pictures, the car), which another program of the unit (Kanzi) draws; navigation, sound, CarPlay, the program with the window.
+- `guest/audi/native/gpu.c` takes the place of the graphics libraries and records the calls; `tools/hwgdraw.py` draws them, `tools/mmiwindow.py` serves the page.
+
 ## Building the program
 
 `sh app/build.sh out` with a C compiler, Python 3, `UNICORN=<folder>` made by `unicorn/build.sh` (needs cmake) and a JDK 8 (`JDK=<folder>`), clang and `ld.lld` (for the unit's ARM code); `sh app/test.sh out` checks the result without a firmware. The published programs come from `.github/workflows/build.yml`.

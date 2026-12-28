@@ -91,6 +91,7 @@ public final class Car implements BundleActivator, ServiceAdmin, Runnable {
         else if ("lift".equals(w)) { gesture(1, xy + ",1"); gesture(3, xy); }   // after "press" at the same place: a tap
         else if ("drag".equals(w)) gesture(5, xy);
         else if ("key".equals(w)) { if (r.indexOf(' ') > 0) key(xy); else { key(xy + ",1"); key(xy + ",0");   /* one after the other at once: on a busy computer a pause could count as holding the button */ } }
+        else if ("turn".equals(w)) act("DSIKeyPanel.updateEncoder2 " + values.getProperty("keyboard", "1") + ",16," + -Integer.parseInt(r.trim()) + ",0,1");   // Audi's big knob: steps, plus = clockwise = down a list (the message counts the other way)
         else if ("value".equals(w)) {   // values of the HMI's own model, by number (i for a whole number, b for true/false)
             Object m = Class.forName("de.vw.mib.hmi.internal.ServiceManagerCommon").getField("modelDatapool").get(null);
             Class i = Class.forName("de.vw.mib.datapool.ModelDatapool"); String[] q = split(xy); String o = "";
@@ -134,7 +135,10 @@ public final class Car implements BundleActivator, ServiceAdmin, Runnable {
     private Devices dev;
     Service live(String n) { synchronized (started) { return (Service) live.get(n); } }
 
-    static void say(String s) { System.out.println("[car] " + s); }
+    /** "emu.up" (seconds until the car starts to talk) is set for the Audi HMI, which has no ASLDatapool to wait for and redirects System.out. */
+    private static final Integer UP = Integer.getInteger("emu.up");
+    private static final java.io.PrintStream OUT = UP == null ? null : new java.io.PrintStream(new java.io.FileOutputStream(java.io.FileDescriptor.out), true);
+    static void say(String s) { (OUT == null ? System.out : OUT).println("[car] " + s); }
 
     // ---- the services the HMI asks for
     public boolean startService(final String name, final int inst) {
@@ -165,7 +169,7 @@ public final class Car implements BundleActivator, ServiceAdmin, Runnable {
     void whenUp(Runnable r) {
         synchronized (early) { if (!up) { early.add(r); if (early.size() == 1) { Thread t = new Thread("emu-start") { public void run() {
             long t0 = System.currentTimeMillis();
-            while (ctx.getServiceReference("de.vw.mib.datapool.ASLDatapool") == null && System.currentTimeMillis() - t0 < 90000) try { Thread.sleep(200); } catch (InterruptedException e) { return; }
+            while (UP == null ? ctx.getServiceReference("de.vw.mib.datapool.ASLDatapool") == null && System.currentTimeMillis() - t0 < 90000 : System.currentTimeMillis() - t0 < UP.intValue() * 1000L) try { Thread.sleep(200); } catch (InterruptedException e) { return; }
             say("the car's parts are up after " + (System.currentTimeMillis() - t0) / 1000 + " s");
             synchronized (early) { up = true; for (int k = 0; k < early.size(); k++) post((Runnable) early.get(k)); early.clear(); }
         } }; t.setDaemon(true); t.start(); } return; } }
@@ -187,7 +191,8 @@ public final class Car implements BundleActivator, ServiceAdmin, Runnable {
         final Class ifc, lis; final int inst; final HashMap attrs = new HashMap(), subs = new HashMap();
 
         Service(Class i, int n) throws ClassNotFoundException {
-            ifc = i; inst = n; lis = Class.forName(i.getName() + "Listener");
+            ifc = i; inst = n; settings = values.getProperty("car.full") != null && simple(i.getName()).startsWith("DSICar") && !simple(i.getName()).startsWith("DSICarpl");
+            lis = Class.forName(i.getName() + "Listener");
             HashMap byName = new HashMap(); Method[] m = lis.getMethods();
             for (int k = 0; k < m.length; k++) if (m[k].getName().startsWith("update")) byName.put(m[k].getName().substring(6).toLowerCase(), m[k]);
             Field[] f = i.getFields();
@@ -212,6 +217,16 @@ public final class Car implements BundleActivator, ServiceAdmin, Runnable {
             return deflt(m.getReturnType(), null);
         }
 
+        /** "car.full" in the properties: the car's settings pages. The value is the state in which every menu entry is offered; what the driver sets is kept. */
+        private final boolean settings;
+        private final HashMap set = new HashMap();
+        private boolean kept(String n, Object[] a) {
+            final Method u = method(n); if (u == null) return false; Class[] t = u.getParameterTypes(); if (t.length != a.length + 1 || t[a.length] != Integer.TYPE) return false;
+            for (int k = 0; k < a.length; k++) if (!fits(t[k], a[k])) return false;
+            final Object[] o = new Object[t.length]; System.arraycopy(a, 0, o, 0, a.length); o[a.length] = new Integer(1); synchronized (set) { set.put(u.getName(), o); }
+            post(new Runnable() { public void run() { all(u, o); } }); return true;
+        }
+
         private void request(final String n, final Object[] a) {
             if (trace) say("-> " + simple(ifc.getName()) + "." + n + args(a));
             if (ifc.getName().endsWith(".DSIPersistence") && persist(n, a)) return;
@@ -219,6 +234,7 @@ public final class Car implements BundleActivator, ServiceAdmin, Runnable {
             if ("startDomain".equals(n) && a.length == 2) { domain(((Integer) a[0]).intValue(), a[1]); return; }
             String v = values.getProperty(simple(ifc.getName()) + "." + n + "()"); // e.g. switchContext()=activeContext($0,$1,1)
             if (v != null) { int b = v.indexOf('('); if (b > 0) say2(v.substring(0, b), v.substring(b + 1, v.lastIndexOf(')')), a); return; }
+            if (settings && n.startsWith("set") && kept("update" + n.substring(3), a)) return;
             Method f = method(n);
             if (f == null) f = method(n + "Response"); if (f == null) f = method(n + "Result");
             if (f == null && n.startsWith("request")) f = method("response" + n.substring(7));
@@ -318,6 +334,7 @@ public final class Car implements BundleActivator, ServiceAdmin, Runnable {
 
         private void tell(Object l, Method u, Object[] o) {
             Class[] t = u.getParameterTypes();
+            if (o == null && settings) synchronized (set) { o = (Object[]) set.get(u.getName()); }
             if (o == null) {
                 String v = values.getProperty(simple(ifc.getName()) + "." + u.getName());
                 if (v == null) v = values.getProperty(simple(ifc.getName()) + ".*");
@@ -326,7 +343,7 @@ public final class Car implements BundleActivator, ServiceAdmin, Runnable {
                 String mine = values.getProperty(simple(ifc.getName()) + "." + u.getName()) == null ? dev.first(simple(ifc.getName()), inst, u.getName()) : null; if ("off".equals(mine)) return; if (mine != null) v = mine;
                 String[] p = v == null ? new String[0] : split(v);
                 o = new Object[t.length];
-                for (int k = 0; k < t.length; k++) o[k] = k < p.length ? make(ifc, t[k], p[k]) : k == t.length - 1 && t[k] == Integer.TYPE ? new Integer(1) : deflt(t[k], null);
+                for (int k = 0; k < t.length; k++) o[k] = k < p.length ? make(ifc, t[k], p[k]) : k == t.length - 1 && t[k] == Integer.TYPE ? new Integer(1) : settings ? full(t[k], u.getName().indexOf("ViewOption") > 0) : deflt(t[k], null);
             }
             try { if (trace) say("<- " + simple(ifc.getName()) + "." + u.getName() + args(o)); u.invoke(l, o); }
             catch (InvocationTargetException e) { say(simple(ifc.getName()) + "." + u.getName() + ": " + e.getTargetException()); }
@@ -372,6 +389,20 @@ public final class Car implements BundleActivator, ServiceAdmin, Runnable {
     /** Text from elsewhere (titles, station names) inside a value: the characters with a meaning there are put aside. */
     static String quote(String s) { StringBuffer b = new StringBuffer("\uE000"); for (int k = 0; k < s.length(); k++) { int i = ",()[]".indexOf(s.charAt(k)); b.append(i < 0 ? s.charAt(k) : (char) (0xE001 + i)); } return b.toString(); }
     private static String unquote(String s) { if (s == null || s.indexOf('\uE000') < 0) return s; StringBuffer b = new StringBuffer(); for (int k = 0; k < s.length(); k++) { int i = s.charAt(k) - 0xE001; if (i >= 0 && i < 5) b.append(",()[]".charAt(i)); else if (i != -1) b.append(s.charAt(k)); } return b.toString(); }
+
+    /** A car with everything: every entry offered, every part built in. "full.<Class>.<field>=<value>" in the properties changes one field. */
+    private Object full(Class t, boolean on) {   // on = what the car has, off = its values: zeros, but no empty objects
+        if (t == Boolean.TYPE) return new Boolean(on);
+        if (t.isPrimitive() || t.isArray() || t == String.class) return deflt(t, null);
+        try {
+            if (t.getName().endsWith(".CarViewOption")) return t.getConstructor(new Class[] { Integer.TYPE, Integer.TYPE }).newInstance(new Object[] { new Integer(values.getProperty("car.full")), new Integer(0) });
+            Constructor[] m = t.getConstructors(); Constructor c = m[0]; for (int k = 1; k < m.length; k++) if (m[k].getParameterTypes().length > c.getParameterTypes().length) c = m[k];
+            Class[] a = c.getParameterTypes(); Object[] v = new Object[a.length]; for (int k = 0; k < a.length; k++) v[k] = full(a[k], on);
+            Object o = c.newInstance(v); Field[] f = t.getDeclaredFields();
+            for (int k = 0; k < f.length; k++) { String s = values.getProperty("full." + simple(t.getName()) + "." + f[k].getName()); if (s != null) { f[k].setAccessible(true); f[k].set(o, deflt(f[k].getType(), s)); } }
+            return o;
+        } catch (Throwable e) { say("full " + t.getName() + ": " + e); return deflt(t, null); }
+    }
 
     static Object deflt(Class t, String s) {
         if (t == Void.TYPE) return null;
